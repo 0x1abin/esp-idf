@@ -95,16 +95,26 @@ QueueHandle_t xQueueCreateStatic(unsigned length, unsigned size, uint8_t *data, 
 
 QueueHandle_t xQueueCreate(unsigned length, unsigned size)
 {
-    if (!length || size > (SIZE_MAX - sizeof(StaticQueue_t)) / length) {
+    if (!length || size > (SIZE_MAX - sizeof(StaticQueue_t)) / length || size > UINT32_MAX / length) {
         return NULL;
     }
-    StaticQueue_t *buf = malloc(sizeof(*buf) + length * size);
+    StaticQueue_t *buf = malloc(sizeof(*buf) + (size_t)length * size);
     if (!buf) {
         return NULL;
     }
     QueueHandle_t q = xQueueCreateStatic(length, size, (uint8_t *)(buf + 1), buf);
     q->dynamic = true;
     return q;
+}
+
+BaseType_t xQueueGetStaticBuffers(QueueHandle_t q, uint8_t **data, StaticQueue_t **control)
+{
+    if (!q || q->dynamic || !control)
+        return pdFAIL;
+    *control = (StaticQueue_t *)q;
+    if (data)
+        *data = q->data;
+    return pdPASS;
 }
 
 void vQueueDelete(QueueHandle_t q)
@@ -116,11 +126,19 @@ void vQueueDelete(QueueHandle_t q)
 
 static BaseType_t transfer(QueueHandle_t q, void *item, TickType_t wait, int send, bool peek, BaseType_t *woken)
 {
+    if (!q || (q->size && !item))
+        return pdFAIL;
     TimeOut_t start = rt_tick_get();
     for (;;) {
         sf_lock(&q->lock);
         bool replace = send == 3 && q->used == 1;
         if (replace || (send ? q->used < q->length : q->used > 0)) {
+            // Both queues are protected by the same interrupt mask. Never
+            // publish an item that the set cannot represent.
+            if (send && !replace && q->set && q->set->used == q->set->length) {
+                sf_unlock(&q->lock);
+                return pdFAIL;
+            }
             if (send == 2)
                 q->head = q->head ? q->head - 1 : q->length - 1;
             unsigned index = send == 1 ? (q->head + q->used) % q->length : q->head;
@@ -167,6 +185,17 @@ BaseType_t xQueueSend(QueueHandle_t q, const void *p, TickType_t n)
 }
 BaseType_t xQueueReceive(QueueHandle_t q, void *p, TickType_t n) { return transfer(q, p, n, false, false, NULL); }
 BaseType_t xQueuePeek(QueueHandle_t q, void *p, TickType_t n) { return transfer(q, p, n, false, true, NULL); }
+BaseType_t xQueuePeekFromISR(QueueHandle_t q, void *p)
+{
+    if (!q || !p || !q->size)
+        return pdFAIL;
+    sf_lock(&q->lock);
+    bool ready = q->used != 0;
+    if (ready)
+        memcpy(p, q->data + q->head * q->size, q->size);
+    sf_unlock(&q->lock);
+    return ready;
+}
 BaseType_t xQueueSendFromISR(QueueHandle_t q, const void *p, BaseType_t *w)
 {
     return transfer(q, (void *)p, 0, true, false, w);
@@ -233,6 +262,17 @@ SemaphoreHandle_t xSemaphoreCreateMutex(void)
     return s;
 }
 UBaseType_t uxSemaphoreGetCount(SemaphoreHandle_t s) { return s->mutex ? !s->mutex->owner : s->queue->used; }
+TaskHandle_t xSemaphoreGetMutexHolder(SemaphoreHandle_t s)
+{
+    return s && s->mutex ? s->mutex->owner : NULL;
+}
+BaseType_t xSemaphoreGetStaticBuffer(SemaphoreHandle_t s, StaticSemaphore_t **out)
+{
+    if (!s || s->dynamic || !out)
+        return pdFAIL;
+    *out = (StaticSemaphore_t *)s;
+    return pdPASS;
+}
 SemaphoreHandle_t xSemaphoreCreateRecursiveMutex(void)
 {
     SemaphoreHandle_t s = xSemaphoreCreateMutex();

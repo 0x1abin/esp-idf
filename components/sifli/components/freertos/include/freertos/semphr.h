@@ -26,6 +26,10 @@ SemaphoreHandle_t xSemaphoreCreateCountingStatic(unsigned, unsigned, StaticSemap
 SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t *);
 SemaphoreHandle_t xSemaphoreCreateRecursiveMutexStatic(StaticSemaphore_t *);
 UBaseType_t uxSemaphoreGetCount(SemaphoreHandle_t);
+#define uxSemaphoreGetCountFromISR uxSemaphoreGetCount
+struct rt_thread *xSemaphoreGetMutexHolder(SemaphoreHandle_t);
+#define xSemaphoreGetMutexHolderFromISR xSemaphoreGetMutexHolder
+BaseType_t xSemaphoreGetStaticBuffer(SemaphoreHandle_t, StaticSemaphore_t **);
 #ifdef __cplusplus
 }
 #endif

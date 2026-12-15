@@ -38,6 +38,8 @@ class RuntimeTests(unittest.TestCase):
                     '-I',
                     COMPONENTS / 'freertos/include',
                     '-I',
+                    COMPONENTS / 'heap/include',
+                    '-I',
                     COMPONENTS / 'esp_hw_support/include',
                     COMPONENTS / 'freertos/ipc.c',
                     COMPONENTS / 'freertos/stream.c',

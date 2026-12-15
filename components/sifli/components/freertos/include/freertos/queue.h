@@ -12,6 +12,8 @@ void vQueueDelete(QueueHandle_t q);
 BaseType_t xQueueSend(QueueHandle_t q, const void *data, TickType_t wait);
 BaseType_t xQueueReceive(QueueHandle_t q, void *data, TickType_t wait);
 BaseType_t xQueuePeek(QueueHandle_t q, void *data, TickType_t wait);
+BaseType_t xQueuePeekFromISR(QueueHandle_t q, void *data);
+BaseType_t xQueueGetStaticBuffers(QueueHandle_t q, uint8_t **data, StaticQueue_t **control);
 BaseType_t xQueueSendFromISR(QueueHandle_t q, const void *data, BaseType_t *woken);
 BaseType_t xQueueReceiveFromISR(QueueHandle_t q, void *data, BaseType_t *woken);
 #define xQueueSendToBack xQueueSend

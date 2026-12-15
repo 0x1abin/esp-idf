@@ -1,5 +1,8 @@
 #pragma once
 #include "FreeRTOS.h"
+#include "list.h"
+#include "esp_heap_caps.h"
+#define vTaskSetTimeOutState vTaskInternalSetTimeOutState
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -10,6 +13,11 @@ BaseType_t xTaskCreatePinnedToCore(TaskFunction_t fn, const char *name, uint32_t
 #define xTaskCreate(fn, name, size, arg, prio, out)                                                                    \
     xTaskCreatePinnedToCore(fn, name, size, arg, prio, out, tskNO_AFFINITY)
 void vTaskDelete(TaskHandle_t task);
+BaseType_t xTaskCreatePinnedToCoreWithCaps(TaskFunction_t, const char *, uint32_t, void *, UBaseType_t, TaskHandle_t *,
+                                          BaseType_t, UBaseType_t);
+#define xTaskCreateWithCaps(fn, name, size, arg, prio, out, caps) \
+    xTaskCreatePinnedToCoreWithCaps(fn, name, size, arg, prio, out, tskNO_AFFINITY, caps)
+#define vTaskDeleteWithCaps vTaskDelete
 void vTaskSuspend(TaskHandle_t task);
 void vTaskResume(TaskHandle_t task);
 void vTaskDelay(TickType_t ticks);
@@ -19,6 +27,7 @@ TickType_t xTaskGetTickCount(void);
 #define xTaskGetTickCountFromISR xTaskGetTickCount
 TaskHandle_t xTaskGetCurrentTaskHandle(void);
 UBaseType_t uxTaskPriorityGet(TaskHandle_t task);
+#define uxTaskPriorityGetFromISR uxTaskPriorityGet
 UBaseType_t uxTaskGetStackHighWaterMark(TaskHandle_t task);
 typedef enum { eNoAction, eSetBits, eIncrement, eSetValueWithOverwrite, eSetValueWithoutOverwrite } eNotifyAction;
 BaseType_t xTaskNotify(TaskHandle_t task, uint32_t value, eNotifyAction action);
@@ -62,6 +71,10 @@ void vTaskGetRunTimeStats(char *buffer);
 UBaseType_t uxTaskGetNumberOfTasks(void);
 UBaseType_t uxTaskGetSystemState(TaskStatus_t *, UBaseType_t, configRUN_TIME_COUNTER_TYPE *);
 BaseType_t xTaskNotifyIndexedFromISR(TaskHandle_t, unsigned, uint32_t, eNotifyAction, BaseType_t *);
+BaseType_t xTaskNotifyAndQueryIndexedFromISR(TaskHandle_t, unsigned, uint32_t, eNotifyAction, uint32_t *, BaseType_t *);
+#define xTaskNotifyAndQueryIndexed(t, i, v, a, prev) xTaskNotifyAndQueryIndexedFromISR(t, i, v, a, prev, NULL)
+#define xTaskNotifyAndQuery(t, v, a, prev) xTaskNotifyAndQueryIndexed(t, 0, v, a, prev)
+#define xTaskNotifyAndQueryFromISR(t, v, a, prev, w) xTaskNotifyAndQueryIndexedFromISR(t, 0, v, a, prev, w)
 #define xTaskNotifyIndexed(t, i, v, a) xTaskNotifyIndexedFromISR(t, i, v, a, NULL)
 #define xTaskNotifyGiveIndexed(t, i) xTaskNotifyIndexed(t, i, 0, eIncrement)
 #define vTaskNotifyGiveIndexedFromISR(t, i, w) ((void)xTaskNotifyIndexedFromISR(t, i, 0, eIncrement, w))

@@ -42,11 +42,22 @@ static struct notification *slot(rt_thread_t task, unsigned i)
 BaseType_t xTaskNotifyIndexedFromISR(rt_thread_t task, unsigned i, uint32_t value, eNotifyAction action,
                                      BaseType_t *woken)
 {
-    if (!task || !slot(task, i)) {
+    return xTaskNotifyAndQueryIndexedFromISR(task, i, value, action, NULL, woken);
+}
+
+BaseType_t xTaskNotifyAndQueryIndexedFromISR(rt_thread_t task, unsigned i, uint32_t value, eNotifyAction action,
+                                             uint32_t *previous_value, BaseType_t *woken)
+{
+    long level = rt_hw_interrupt_disable();
+    struct notification *n = task ? slot(task, i) : NULL;
+    if (!n) {
+        rt_hw_interrupt_enable(level);
         return pdFAIL;
     }
-    struct notification *n = slot(task, i);
-    long level = rt_hw_interrupt_disable();
+    // Report the original value even when a pending notification prevents
+    // eSetValueWithoutOverwrite, in the same critical section as the write.
+    if (previous_value)
+        *previous_value = n->count;
     switch (action) {
     case eIncrement:
         n->count++;
@@ -138,6 +149,15 @@ uint32_t ulTaskNotifyTakeIndexed(unsigned i, BaseType_t clear, TickType_t wait)
 }
 
 _Static_assert(RT_TICK_PER_SECOND == 1000, "IDF ticks must match RT-Thread");
+
+BaseType_t xTaskCreatePinnedToCoreWithCaps(TaskFunction_t fn, const char *name, uint32_t stack, void *arg,
+                                          UBaseType_t priority, TaskHandle_t *out, BaseType_t core, UBaseType_t caps)
+{
+    // RT-Thread allocates task stacks from its internal SRAM heap.
+    if (caps & ~(MALLOC_CAP_INTERNAL | MALLOC_CAP_DEFAULT | MALLOC_CAP_8BIT | MALLOC_CAP_32BIT))
+        return pdFAIL;
+    return xTaskCreatePinnedToCore(fn, name, stack, arg, priority, out, core);
+}
 
 BaseType_t xTaskCreatePinnedToCore(TaskFunction_t fn, const char *name, uint32_t stack, void *arg, UBaseType_t priority,
                                    TaskHandle_t *out, BaseType_t core)

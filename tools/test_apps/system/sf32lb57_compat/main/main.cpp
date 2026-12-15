@@ -96,6 +96,8 @@ static void check_ipc()
 {
     StaticSemaphore_t storage;
     auto sem = xSemaphoreCreateBinaryStatic(&storage);
+    StaticSemaphore_t *sem_storage = nullptr;
+    CHECK(xSemaphoreGetStaticBuffer(sem, &sem_storage) && sem_storage == &storage);
     CHECK(sem && !xSemaphoreTake(sem, 0) && xSemaphoreGive(sem) && xSemaphoreTake(sem, 0));
     auto set = xQueueCreateSet(1);
     CHECK(set && xQueueAddToSet(sem, set) && xSemaphoreGive(sem));
@@ -105,7 +107,9 @@ static void check_ipc()
     vSemaphoreDelete(sem);
     auto mutex = xSemaphoreCreateRecursiveMutexStatic(&storage);
     CHECK(mutex && xSemaphoreTakeRecursive(mutex, 0) && xSemaphoreTakeRecursive(mutex, 0));
+    CHECK(xSemaphoreGetMutexHolder(mutex) == xTaskGetCurrentTaskHandle());
     CHECK(xSemaphoreGiveRecursive(mutex) && xSemaphoreGiveRecursive(mutex));
+    CHECK(!xSemaphoreGetMutexHolder(mutex));
     vSemaphoreDelete(mutex);
     auto stream = xStreamBufferCreate(12, 1);
     uint8_t bytes[10] = {1, 2, 3, 4}, received[10] = {};
@@ -128,6 +132,9 @@ static void check_ipc()
     StaticQueue_t ctrl;
     uint8_t data[8] = {0x12, 0, 0, 0, 0, 0, 0, 0x34};
     auto q = xQueueCreateStatic(2, 3, data + 1, &ctrl);
+    uint8_t *queue_data = nullptr;
+    StaticQueue_t *queue_ctrl = nullptr;
+    CHECK(xQueueGetStaticBuffers(q, &queue_data, &queue_ctrl) && queue_data == data + 1 && queue_ctrl == &ctrl);
     uint8_t msg[] = {1, 2, 3}, rx[3] = {};
     CHECK(q && xQueueSend(q, msg, 0) && xQueueSend(q, msg, 0));
     CHECK(!xQueueSend(q, msg, pdMS_TO_TICKS(20)));
@@ -158,11 +165,11 @@ static void check_ipc()
     auto self = xTaskGetCurrentTaskHandle();
     uint32_t value;
 #if configTASK_NOTIFICATION_ARRAY_ENTRIES > 1
-    CHECK(xTaskNotifyGiveIndexed(self, 1) == pdPASS);
+    CHECK(xTaskNotifyAndQueryIndexed(self, 1, 0, eIncrement, &value) && value == 0);
     CHECK(ulTaskNotifyTakeIndexed(1, pdTRUE, 0) == 1);
 #endif
     CHECK(xTaskNotify(self, 5, eSetBits));
-    CHECK(!xTaskNotify(self, 1, eSetValueWithoutOverwrite));
+    CHECK(!xTaskNotifyAndQuery(self, 1, eSetValueWithoutOverwrite, &value) && value == 5);
     CHECK(xTaskNotifyWait(0, UINT32_MAX, &value, 0) && value == 5);
 
     auto timer = xTimerCreate("soft", pdMS_TO_TICKS(20), pdFALSE, xTaskGetCurrentTaskHandle(), [](TimerHandle_t t) {
