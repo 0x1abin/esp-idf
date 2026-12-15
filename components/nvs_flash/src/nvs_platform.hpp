@@ -19,7 +19,7 @@ namespace nvs
         ~Lock();
         static esp_err_t init();
         static void uninit();
-#ifndef LINUX_TARGET
+#if !defined(LINUX_TARGET) && !defined(CONFIG_IDF_TARGET_SF32LB57)
     private:
         static _lock_t mSemaphore;
 #endif

@@ -218,7 +218,11 @@ extern "C" esp_err_t nvs_flash_secure_init_partition(const char *part_name, nvs_
     }
     Lock lock;
 
+#if CONFIG_IDF_TARGET_SF32LB57
+    return ESP_ERR_NOT_SUPPORTED;
+#else
     return NVSPartitionManager::get_instance()->secure_init_partition(part_name, cfg);
+#endif
 }
 
 extern "C" esp_err_t nvs_flash_secure_init(nvs_sec_cfg_t* cfg)
@@ -680,7 +684,7 @@ extern "C" esp_err_t nvs_get_used_entry_count(nvs_handle_t c_handle, size_t* use
     return err;
 }
 
-#ifndef LINUX_TARGET
+#if !defined(LINUX_TARGET) && !defined(CONFIG_IDF_TARGET_SF32LB57)
 
 extern "C" esp_err_t nvs_flash_generate_keys(const esp_partition_t* partition, nvs_sec_cfg_t* cfg)
 {

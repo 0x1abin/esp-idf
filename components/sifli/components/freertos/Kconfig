@@ -1,0 +1,12 @@
+# Runtime statistics are always collected by the RT-Thread scheduler hook.
+config FREERTOS_USE_TRACE_FACILITY
+    bool
+    default y
+
+config FREERTOS_GENERATE_RUN_TIME_STATS
+    bool
+    default y
+
+config FREERTOS_RUN_TIME_COUNTER_TYPE_U64
+    bool
+    default y
