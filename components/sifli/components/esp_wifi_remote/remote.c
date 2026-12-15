@@ -1,0 +1,412 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "esp_wifi_remote.h"
+#include "esp_log.h"
+#include "sifli_board.h"
+#include <string.h>
+ESP_EVENT_DEFINE_BASE(WIFI_EVENT);
+#if CONFIG_SIFLI_WIFI_MODULE_AIC8800D40N
+#include <rtthread.h>
+#include <wlan_mgnt.h>
+#include "wlan_control.h"
+extern struct netif *sf_sta_netif(void);
+extern void sf_netif_update(struct netif *, bool);
+static rt_device_t radio;
+static wifi_config_t config;
+static wifi_mode_t mode;
+static bool active, claimed, linked, joining;
+static unsigned busy;
+static wifi_ap_record_t *list;
+static uint16_t count;
+
+static wifi_auth_mode_t auth(int bits)
+{
+    if (bits == (int)SECURITY_UNKNOWN)
+        return WIFI_AUTH_UNKNOWN;
+    if (bits == SECURITY_OPEN)
+        return WIFI_AUTH_OPEN;
+    if (bits & WEP_ENABLED)
+        return WIFI_AUTH_WEP;
+    if (bits & 0x800000)
+        return bits & WPA2_SECURITY ? WIFI_AUTH_WPA2_WPA3_PSK : WIFI_AUTH_WPA3_PSK;
+    if (bits & WPA2_SECURITY)
+        return bits & WPA_SECURITY ? WIFI_AUTH_WPA_WPA2_PSK : WIFI_AUTH_WPA2_PSK;
+    if (bits & WPA_SECURITY)
+        return WIFI_AUTH_WPA_PSK;
+    return WIFI_AUTH_UNKNOWN;
+}
+static void record(wifi_ap_record_t *ap, const struct rt_wlan_info *raw)
+{
+    *ap = (wifi_ap_record_t){.primary = raw->channel, .rssi = raw->rssi, .authmode = auth(raw->security)};
+    memcpy(ap->ssid, raw->ssid.val, raw->ssid.len > 32 ? 32 : raw->ssid.len);
+    memcpy(ap->bssid, raw->bssid, 6);
+    ap->pairwise_cipher = raw->security & AES_ENABLED    ? WIFI_CIPHER_TYPE_CCMP
+                          : raw->security & TKIP_ENABLED ? WIFI_CIPHER_TYPE_TKIP
+                                                         : WIFI_CIPHER_TYPE_NONE;
+    ap->group_cipher = ap->pairwise_cipher;
+}
+static void lost(uint8_t reason)
+{
+    linked = false;
+    wifi_event_sta_disconnected_t ev = {.reason = reason, .ssid_len = strnlen((char *)config.sta.ssid, 32)};
+    memcpy(ev.ssid, config.sta.ssid, ev.ssid_len);
+    sf_netif_update(NULL, false);
+    esp_event_post(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, &ev, sizeof ev, 0);
+}
+static void change(int event, struct rt_wlan_buff *buf, void *unused)
+{
+    if (!active)
+        return;
+    if (event == RT_WLAN_EVT_STA_CONNECTED) {
+        struct rt_wlan_info raw;
+        if (rt_wlan_get_info(&raw))
+            return;
+        wifi_event_sta_connected_t ev = {
+            .channel = raw.channel, .authmode = auth(raw.security), .ssid_len = raw.ssid.len > 32 ? 32 : raw.ssid.len};
+        memcpy(ev.ssid, raw.ssid.val, ev.ssid_len);
+        memcpy(ev.bssid, raw.bssid, 6);
+        linked = true;
+        esp_event_post(WIFI_EVENT, WIFI_EVENT_STA_CONNECTED, &ev, sizeof ev, 0);
+        sf_netif_update(sf_sta_netif(), rt_wlan_is_ready());
+    } else if (event == RT_WLAN_EVT_READY && linked)
+        sf_netif_update(sf_sta_netif(), true);
+    else if (event == RT_WLAN_EVT_STA_DISCONNECTED && linked) {
+        // A failed synchronous join may publish CONNECT followed immediately
+        // by DISCONNECT. Defer its retry notification until the worker is idle.
+        if (joining)
+            linked = false;
+        else
+            lost(WIFI_REASON_ASSOC_LEAVE);
+    }
+}
+static const int events[] = {RT_WLAN_EVT_STA_CONNECTED, RT_WLAN_EVT_READY, RT_WLAN_EVT_STA_DISCONNECTED};
+esp_err_t esp_wifi_remote_init(const wifi_init_config_t *cfg)
+{
+    if (!cfg || cfg->magic != 0x1f2f3f4f)
+        return ESP_ERR_INVALID_ARG;
+    if (!sifli_wifi_slot()) {
+        ESP_LOGE("wifi", "Missing AIC8800D40-N SDIO1 wiring. Import sifli_board via EXTRA_COMPONENT_DIRS");
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (radio)
+        return ESP_ERR_INVALID_STATE;
+    rt_device_t dev = rt_device_find(RT_WLAN_DEVICE_STA_NAME);
+    if (!dev)
+        return ESP_ERR_NOT_FOUND;
+    for (unsigned i = 0; i < sizeof events / sizeof *events; i++) {
+        if (rt_wlan_register_event_handler(events[i], change, NULL)) {
+            while (i)
+                rt_wlan_unregister_event_handler(events[--i]);
+            return ESP_FAIL;
+        }
+    }
+    rt_wlan_config_autoreconnect(RT_FALSE);
+    radio = dev;
+    mode = WIFI_MODE_STA;
+    return ESP_OK;
+}
+esp_err_t esp_wifi_remote_clear_ap_list(void)
+{
+    free(list);
+    list = NULL;
+    count = 0;
+    return ESP_OK;
+}
+esp_err_t esp_wifi_remote_deinit(void)
+{
+    if (!radio)
+        return ESP_ERR_WIFI_NOT_INIT;
+    if (active || busy || claimed)
+        return ESP_ERR_INVALID_STATE;
+    for (unsigned i = 0; i < sizeof events / sizeof *events; i++)
+        rt_wlan_unregister_event_handler(events[i]);
+    esp_wifi_remote_clear_ap_list();
+    memset(&config, 0, sizeof config);
+    radio = NULL;
+    return ESP_OK;
+}
+esp_err_t esp_wifi_remote_set_mode(wifi_mode_t m)
+{
+    if (!radio)
+        return ESP_ERR_WIFI_NOT_INIT;
+    if (m != WIFI_MODE_STA)
+        return ESP_ERR_NOT_SUPPORTED;
+    mode = m;
+    return ESP_OK;
+}
+esp_err_t esp_wifi_remote_get_mode(wifi_mode_t *out)
+{
+    if (!radio)
+        return ESP_ERR_WIFI_NOT_INIT;
+    if (!out)
+        return ESP_ERR_INVALID_ARG;
+    *out = mode;
+    return ESP_OK;
+}
+esp_err_t esp_wifi_remote_set_storage(wifi_storage_t s)
+{
+    if (!radio)
+        return ESP_ERR_WIFI_NOT_INIT;
+    return s == WIFI_STORAGE_RAM ? ESP_OK : ESP_ERR_NOT_SUPPORTED;
+}
+esp_err_t esp_wifi_remote_set_ps(wifi_ps_type_t p)
+{
+    if (!active)
+        return ESP_ERR_WIFI_NOT_STARTED;
+    if (p != WIFI_PS_NONE && p != WIFI_PS_MIN_MODEM)
+        return ESP_ERR_NOT_SUPPORTED;
+    return rt_wlan_set_powersave(p != WIFI_PS_NONE) ? ESP_FAIL : ESP_OK;
+}
+esp_err_t esp_wifi_remote_set_config(wifi_interface_t i, wifi_config_t *cfg)
+{
+    if (!radio)
+        return ESP_ERR_WIFI_NOT_INIT;
+    if (!cfg || i != WIFI_IF_STA)
+        return ESP_ERR_INVALID_ARG;
+    if (busy || linked)
+        return ESP_ERR_INVALID_STATE;
+    if (cfg->sta.channel > 196)
+        return ESP_ERR_INVALID_ARG;
+    config = *cfg;
+    return ESP_OK;
+}
+esp_err_t esp_wifi_remote_get_config(wifi_interface_t i, wifi_config_t *cfg)
+{
+    if (!radio)
+        return ESP_ERR_WIFI_NOT_INIT;
+    if (!cfg || i != WIFI_IF_STA)
+        return ESP_ERR_INVALID_ARG;
+    *cfg = config;
+    return ESP_OK;
+}
+esp_err_t sf_wifi_sta_mac(uint8_t *mac) { return esp_wifi_remote_get_mac(WIFI_IF_STA, mac); }
+esp_err_t esp_wifi_remote_get_mac(wifi_interface_t i, uint8_t *mac)
+{
+    if (!active)
+        return ESP_ERR_WIFI_NOT_STARTED;
+    if (!mac || i != WIFI_IF_STA)
+        return ESP_ERR_INVALID_ARG;
+    return rt_wlan_get_mac(mac) ? ESP_FAIL : ESP_OK;
+}
+static esp_err_t close_radio(void)
+{
+    rt_bool_t allow = false;
+    if (rt_device_control(radio, WLAN_CTRL_ALLOW_POWER, &allow) ||
+        rt_wlan_set_mode(RT_WLAN_DEVICE_STA_NAME, RT_WLAN_NONE) ||
+        rt_device_control(radio, WLAN_CTRL_PREPARE_DEEP, NULL))
+        return ESP_FAIL;
+    sifli_pins_release(sifli_board()->wifi->pins);
+    claimed = false;
+    return ESP_OK;
+}
+esp_err_t esp_wifi_remote_start(void)
+{
+    if (!radio)
+        return ESP_ERR_WIFI_NOT_INIT;
+    if (claimed || sifli_pins_claim(sifli_board()->wifi->pins))
+        return ESP_ERR_INVALID_STATE;
+    claimed = true;
+    rt_bool_t allow = true, off = false;
+    if (rt_device_control(radio, WLAN_CTRL_ALLOW_POWER, &allow) || rt_device_control(radio, WLAN_CTRL_POWER_ON, &off) ||
+        rt_wlan_set_mode(RT_WLAN_DEVICE_STA_NAME, RT_WLAN_STATION) || !sf_sta_netif()) {
+        close_radio();
+        return ESP_FAIL;
+    }
+    active = true;
+    esp_err_t rc = esp_event_post(WIFI_EVENT, WIFI_EVENT_STA_START, NULL, 0, 100);
+    if (rc) {
+        active = false;
+        close_radio();
+    }
+    return rc;
+}
+esp_err_t esp_wifi_remote_stop(void)
+{
+    if (!claimed)
+        return ESP_ERR_WIFI_NOT_STARTED;
+    if (busy)
+        return ESP_ERR_INVALID_STATE;
+    active = false;
+    if (close_radio())
+        return ESP_FAIL;
+    linked = false;
+    sf_netif_update(NULL, false);
+    esp_wifi_remote_clear_ap_list();
+    return esp_event_post(WIFI_EVENT, WIFI_EVENT_STA_STOP, NULL, 0, 100);
+}
+static esp_err_t scan(const wifi_scan_config_t *cfg)
+{
+    esp_wifi_remote_clear_ap_list();
+    struct rt_wlan_scan_result *r = rt_wlan_scan_sync();
+    if (!r)
+        return ESP_FAIL;
+    esp_err_t result = ESP_OK;
+    if (r->num > 0 && !(list = calloc(r->num, sizeof *list)))
+        result = ESP_ERR_NO_MEM;
+    for (int i = 0; i < r->num && result == ESP_OK; i++) {
+        wifi_ap_record_t ap;
+        record(&ap, &r->info[i]);
+        if (cfg && ((cfg->channel && cfg->channel != ap.primary) ||
+                    (cfg->ssid && strncmp((char *)cfg->ssid, (char *)ap.ssid, 32)) ||
+                    (cfg->bssid && memcmp(cfg->bssid, ap.bssid, 6)) ||
+                    (cfg->channel_bitmap.ghz_2_channels &&
+                     (ap.primary > 14 || !(cfg->channel_bitmap.ghz_2_channels & (1u << ap.primary))))))
+            continue;
+        list[count++] = ap;
+    }
+    rt_wlan_scan_result_clean();
+    return result;
+}
+static void work(void *arg)
+{
+    bool join = arg != NULL;
+    esp_err_t result = ESP_FAIL;
+    if (join) {
+        struct rt_wlan_scan_result *r = rt_wlan_scan_sync();
+        struct rt_wlan_info selected;
+        bool found = false;
+        if (r)
+            for (int i = 0; i < r->num; i++) {
+                struct rt_wlan_info *ap = &r->info[i];
+                if (ap->ssid.len != strnlen((char *)config.sta.ssid, 32) ||
+                    memcmp(ap->ssid.val, config.sta.ssid, ap->ssid.len))
+                    continue;
+                if ((config.sta.channel && config.sta.channel != ap->channel) ||
+                    (config.sta.threshold.rssi && ap->rssi < config.sta.threshold.rssi))
+                    continue;
+                if (config.sta.bssid_set && memcmp(config.sta.bssid, ap->bssid, 6))
+                    continue;
+                wifi_auth_mode_t a = auth(ap->security);
+                if (a == WIFI_AUTH_UNKNOWN || a < config.sta.threshold.authmode ||
+                    (config.sta.password[0] && a < WIFI_AUTH_WPA_PSK))
+                    continue;
+                if (!found || ap->rssi > selected.rssi) {
+                    found = true;
+                    selected = *ap;
+                }
+            }
+        rt_wlan_scan_result_clean();
+        char pass[65] = {0};
+        memcpy(pass, config.sta.password, 64);
+        joining = true;
+        if (found && rt_wlan_connect_adv(&selected, pass[0] ? pass : NULL) == RT_EOK)
+            result = ESP_OK;
+        rt_enter_critical();
+        joining = false;
+        if (!linked)
+            result = ESP_FAIL;
+        __atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
+        rt_exit_critical();
+        if (result)
+            lost(found ? WIFI_REASON_AUTH_FAIL : WIFI_REASON_NO_AP_FOUND);
+    } else {
+        result = scan(NULL);
+        wifi_event_sta_scan_done_t done = {.number = count, .status = result != ESP_OK};
+        __atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
+        esp_event_post(WIFI_EVENT, WIFI_EVENT_SCAN_DONE, &done, sizeof done, 100);
+    }
+}
+static esp_err_t submit(bool join)
+{
+    if (!active)
+        return ESP_ERR_WIFI_NOT_STARTED;
+    if (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE))
+        return ESP_ERR_INVALID_STATE;
+    rt_thread_t t = rt_thread_create("idf_wifi", work, join ? (void *)1 : NULL, 8192, 19, 10);
+    if (!t || rt_thread_startup(t)) {
+        if (t)
+            rt_thread_delete(t);
+        busy = 0;
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
+}
+esp_err_t esp_wifi_remote_scan_start(const wifi_scan_config_t *c, bool block)
+{
+    if (!block)
+        return c ? ESP_ERR_NOT_SUPPORTED : submit(false);
+    if (!active)
+        return ESP_ERR_WIFI_NOT_STARTED;
+    if (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE))
+        return ESP_ERR_INVALID_STATE;
+    esp_err_t rc = scan(c);
+    __atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
+    return rc;
+}
+esp_err_t esp_wifi_remote_scan_get_ap_num(uint16_t *n)
+{
+    if (!n)
+        return ESP_ERR_INVALID_ARG;
+    if (!active || busy)
+        return ESP_ERR_INVALID_STATE;
+    *n = count;
+    return ESP_OK;
+}
+esp_err_t esp_wifi_remote_scan_get_ap_records(uint16_t *n, wifi_ap_record_t *p)
+{
+    if (!p || !n || !*n)
+        return ESP_ERR_INVALID_ARG;
+    if (!active || busy)
+        return ESP_ERR_INVALID_STATE;
+    if (*n > count)
+        *n = count;
+    if (*n)
+        memcpy(p, list, *n * sizeof *p);
+    return esp_wifi_remote_clear_ap_list();
+}
+esp_err_t esp_wifi_remote_connect(void)
+{
+    if (!radio)
+        return ESP_ERR_WIFI_NOT_INIT;
+    if (!config.sta.ssid[0])
+        return ESP_ERR_INVALID_ARG;
+    if (linked)
+        return ESP_ERR_INVALID_STATE;
+    return submit(true);
+}
+esp_err_t esp_wifi_remote_disconnect(void)
+{
+    if (!active || busy)
+        return ESP_ERR_INVALID_STATE;
+    return rt_wlan_disconnect() ? ESP_FAIL : ESP_OK;
+}
+esp_err_t esp_wifi_remote_sta_get_rssi(int *rssi)
+{
+    if (!rssi)
+        return ESP_ERR_INVALID_ARG;
+    if (!linked)
+        return ESP_ERR_WIFI_NOT_CONNECT;
+    *rssi = rt_wlan_get_rssi();
+    return ESP_OK;
+}
+esp_err_t esp_wifi_remote_sta_get_ap_info(wifi_ap_record_t *ap)
+{
+    struct rt_wlan_info raw;
+    if (!ap)
+        return ESP_ERR_INVALID_ARG;
+    if (!linked || rt_wlan_get_info(&raw))
+        return ESP_ERR_WIFI_NOT_CONNECT;
+    record(ap, &raw);
+    ap->rssi = rt_wlan_get_rssi();
+    return ESP_OK;
+}
+#else
+esp_err_t esp_wifi_remote_init(const wifi_init_config_t *cfg) { return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t esp_wifi_remote_deinit(void) { return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t esp_wifi_remote_start(void) { return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t esp_wifi_remote_stop(void) { return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t esp_wifi_remote_set_mode(wifi_mode_t mode) { return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t esp_wifi_remote_get_mode(wifi_mode_t *mode) { return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t esp_wifi_remote_set_storage(wifi_storage_t storage) { return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t esp_wifi_remote_set_ps(wifi_ps_type_t ps) { return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t esp_wifi_remote_set_config(wifi_interface_t itf, wifi_config_t *cfg) { return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t esp_wifi_remote_get_config(wifi_interface_t itf, wifi_config_t *cfg) { return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t esp_wifi_remote_get_mac(wifi_interface_t itf, uint8_t *mac) { return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t esp_wifi_remote_sta_get_ap_info(wifi_ap_record_t *ap) { return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t esp_wifi_remote_sta_get_rssi(int *rssi) { return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t esp_wifi_remote_scan_start(const wifi_scan_config_t *cfg, bool block) { return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t esp_wifi_remote_scan_get_ap_num(uint16_t *n) { return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t esp_wifi_remote_scan_get_ap_records(uint16_t *n, wifi_ap_record_t *records) { return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t esp_wifi_remote_clear_ap_list(void) { return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t esp_wifi_remote_connect(void) { return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t esp_wifi_remote_disconnect(void) { return ESP_ERR_NOT_SUPPORTED; }
+#endif

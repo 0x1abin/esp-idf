@@ -1,0 +1,18 @@
+config ESP_WIFI_REMOTE_ENABLED
+    bool
+    default y
+config ESP_WIFI_REMOTE_LIBRARY_CUSTOM
+    bool
+    default y
+choice SIFLI_WIFI_MODULE
+    prompt "External Wi-Fi module"
+    default SIFLI_WIFI_MODULE_AIC8800D40N
+    config SIFLI_WIFI_MODULE_AIC8800D40N
+        bool "AIC8800D40-N (SDIO)"
+    config SIFLI_WIFI_MODULE_NONE
+        bool "None"
+endchoice
+
+config ESP_WIFI_SOFTAP_SUPPORT
+    bool
+    default n

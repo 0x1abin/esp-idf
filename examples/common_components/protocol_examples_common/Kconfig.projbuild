@@ -5,7 +5,7 @@ menu "Example Connection Configuration"
     config EXAMPLE_CONNECT_WIFI
         bool "connect using WiFi interface"
         depends on !IDF_TARGET_LINUX && (SOC_WIFI_SUPPORTED || ESP_WIFI_REMOTE_ENABLED || ESP_HOST_WIFI_ENABLED)
-        default y if SOC_WIFI_SUPPORTED
+        default y if SOC_WIFI_SUPPORTED || IDF_TARGET_SF32LB57
         help
             Protocol examples can use Wi-Fi, Ethernet and/or Thread to connect to the network.
             Choose this option to connect with WiFi
@@ -13,12 +13,13 @@ menu "Example Connection Configuration"
     if EXAMPLE_CONNECT_WIFI
         config EXAMPLE_WIFI_SSID_PWD_FROM_STDIN
             bool "Get ssid and password from stdin"
+            depends on !IDF_TARGET_SF32LB57
             default n
             help
                 Give the WiFi SSID and password from stdin.
 
         config EXAMPLE_PROVIDE_WIFI_CONSOLE_CMD
-            depends on !EXAMPLE_WIFI_SSID_PWD_FROM_STDIN
+            depends on !EXAMPLE_WIFI_SSID_PWD_FROM_STDIN && !IDF_TARGET_SF32LB57
             bool "Provide wifi connect commands"
             default y
             help
@@ -49,6 +50,7 @@ menu "Example Connection Configuration"
                 Set to -1 for infinite retries.
 
         choice EXAMPLE_WIFI_SCAN_METHOD
+            depends on !IDF_TARGET_SF32LB57
             prompt "WiFi Scan Method"
             default EXAMPLE_WIFI_SCAN_METHOD_ALL_CHANNEL
             help
@@ -101,6 +103,7 @@ menu "Example Connection Configuration"
         endmenu
 
         choice EXAMPLE_WIFI_CONNECT_AP_SORT_METHOD
+            depends on !IDF_TARGET_SF32LB57
             prompt "WiFi Connect AP Sort Method"
             default EXAMPLE_WIFI_CONNECT_AP_BY_SIGNAL
             help
@@ -119,7 +122,7 @@ menu "Example Connection Configuration"
 
     config EXAMPLE_CONNECT_ETHERNET
         bool "connect using Ethernet interface"
-        depends on !IDF_TARGET_LINUX
+        depends on !IDF_TARGET_LINUX && !IDF_TARGET_SF32LB57
         default y if !EXAMPLE_CONNECT_WIFI && !EXAMPLE_CONNECT_THREAD
         help
             Protocol examples can use Wi-Fi, Ethernet and/or Thread to connect to the network.
@@ -132,6 +135,7 @@ menu "Example Connection Configuration"
         default y if !EXAMPLE_CONNECT_ETHERNET
 
     config EXAMPLE_CONNECT_PPP
+        depends on !IDF_TARGET_SF32LB57
         bool "connect using Point to Point interface"
         select LWIP_PPP_SUPPORT
         help
@@ -196,7 +200,7 @@ menu "Example Connection Configuration"
 
     config EXAMPLE_CONNECT_THREAD
         bool "Connect using Thread interface"
-        depends on !IDF_TARGET_LINUX && OPENTHREAD_ENABLED
+        depends on !IDF_TARGET_LINUX && !IDF_TARGET_SF32LB57 && OPENTHREAD_ENABLED
         default y if SOC_IEEE802154_SUPPORTED
         select EXAMPLE_CONNECT_IPV6
         help
@@ -270,6 +274,7 @@ menu "Example Connection Configuration"
         default y
 
     config EXAMPLE_CONNECT_IPV6
+        depends on !IDF_TARGET_SF32LB57
         depends on EXAMPLE_CONNECT_WIFI || EXAMPLE_CONNECT_ETHERNET || EXAMPLE_CONNECT_PPP || EXAMPLE_CONNECT_THREAD
         bool "Obtain IPv6 address"
         default y

@@ -1,0 +1,1 @@
+idf_component_register(SRCS remote.c INCLUDE_DIRS include "$ENV{IDF_PATH}/components/esp_wifi/include" REQUIRES esp_event esp_netif PRIV_INCLUDE_DIRS "../../project/aic/include" PRIV_REQUIRES sifli_sdk sifli_board)

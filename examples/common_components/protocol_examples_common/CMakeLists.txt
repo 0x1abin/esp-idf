@@ -1,5 +1,11 @@
 idf_build_get_property(target IDF_TARGET)
 
+if(target STREQUAL "sf32lb57")
+    idf_component_register(SRCS "sf32lb57_connect.c" "protocol_examples_utils.c" INCLUDE_DIRS include
+                           REQUIRES esp_netif esp_wifi nvs_flash)
+    return()
+endif()
+
 if(${target} STREQUAL "linux")
     # Header only library for linux
 

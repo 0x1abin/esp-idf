@@ -1,0 +1,17 @@
+config MBEDTLS_TLS_ENABLED
+    bool
+    default y
+config MBEDTLS_SSL_PROTO_TLS1_2
+    bool
+    default y
+config MBEDTLS_SSL_PROTO_TLS1_3
+    bool
+    default y
+config MBEDTLS_SSL_ALPN
+    bool
+    default y
+
+# Reflected from the pinned TF-PSA software configuration.
+config MBEDTLS_HAVE_TIME_DATE
+    bool
+    default y
