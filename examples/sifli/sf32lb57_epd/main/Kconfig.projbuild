@@ -1,0 +1,3 @@
+config EPD_PWM_FIXTURE
+    bool "Measure PWM on PA47 with TF card and SPI fixture disconnected"
+    default n

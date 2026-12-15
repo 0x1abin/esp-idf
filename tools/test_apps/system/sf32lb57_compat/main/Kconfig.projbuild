@@ -1,0 +1,42 @@
+menu "Compatibility tests"
+    config TEST_RUNTIME_STRESS
+        bool "Run unattended FreeRTOS stress test without peripherals"
+        default n
+        help
+            Repeat the runtime tests and exchange 25,600 sequenced messages.
+            Stop before NVS, touch, SPI and the button test.
+    config TEST_SPI_LOOPBACK
+        bool "SPI loopback fixture connected (remove TF card first)"
+        default n
+    config TEST_BUTTON_ACTIVE_HIGH
+        bool "Button active high (external bias)"
+        default y if IDF_TARGET_SF32LB57
+    config TEST_BUTTON
+        int "BUTTON GPIO"
+        default 34 if IDF_TARGET_SF32LB57
+        default 0
+    config TEST_SCL
+        int "SCL GPIO"
+        default 4 if IDF_TARGET_SF32LB57
+        default 9
+    config TEST_SDA
+        int "SDA GPIO"
+        default 3 if IDF_TARGET_SF32LB57
+        default 8
+    config TEST_MOSI
+        int "MOSI GPIO"
+        default 48 if IDF_TARGET_SF32LB57
+        default 11
+    config TEST_MISO
+        int "MISO GPIO"
+        default 49 if IDF_TARGET_SF32LB57
+        default 13
+    config TEST_SCLK
+        int "SCLK GPIO"
+        default 47 if IDF_TARGET_SF32LB57
+        default 12
+    config TEST_CS
+        int "CS GPIO"
+        default 46 if IDF_TARGET_SF32LB57
+        default 10
+endmenu

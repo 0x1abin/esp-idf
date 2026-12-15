@@ -1,0 +1,28 @@
+menu "EPD network and TF card test"
+    config TEST_NETWORK_SSID
+        string "Test access point SSID"
+        default ""
+    config TEST_NETWORK_PASSWORD
+        string "Test access point password"
+        default ""
+    config TEST_NETWORK_ROUNDS
+        int "Power cycles"
+        range 3 500
+        default 3
+    config TEST_NETWORK_LOCAL_ONLY
+        bool "Test radio, DHCP and TF without external servers"
+        default n
+        help
+            Keep the STA and storage checks on every power cycle, but skip
+            SNTP and HTTPS. The UART reports this mode separately.
+    config TEST_NETWORK_HTTP_PROBE
+        bool "Check HTTP HEAD and an HTTP to HTTPS redirect"
+        depends on !TEST_NETWORK_LOCAL_ONLY
+        default n
+        help
+            Check the HEAD response and follow the server's own redirect to
+            its verified HTTPS endpoint once, before starting the stress run.
+    config TEST_NETWORK_TF
+        bool "Allow test file creation on a dedicated FAT32 card"
+        default n
+endmenu

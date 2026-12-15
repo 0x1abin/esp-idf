@@ -1,0 +1,165 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Flash prebuilt V1.1 test images and verify the UART in memory. Requires an exported IDF shell."""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from check_uart import FATAL
+from check_uart import check
+
+ROOT = Path(__file__).resolve().parents[1]
+BOARD = 'sf32lb57-epd-gyd7n6_hcpu'
+BSP = ROOT.parents[1] / 'examples/sifli/sf32lb57_epd/components/sifli_board/board'
+NAMES = {'wifi_station': 'station', 'sd_card': 'sdmmc', 'esp_http_client_example': 'esp_http_client'}
+TIMEOUT = {
+    'hello_world': 30,
+    'nvs_rw_value_cxx': 30,
+    'user_event_loops': 10,
+    'real_time_stats': 10,
+    'gptimer': 18,
+    'sf32lb57_epd': 6,
+    'sf32lb57_compat': 90,
+    'sdmmc': 20,
+    'scan': 30,
+    'station': 90,
+    'http_request': 60,
+    'https_request': 90,
+    'esp_http_client': 150,
+    'sf32lb57_network': 300,
+}
+
+
+def identify(build, dedicated_tf):
+    project = json.loads((build / 'project_description.json').read_text())
+    name = project['project_name']
+    app = NAMES.get(name, name)
+    cfg = (build / 'config/sdkconfig.h').read_text()
+    if app not in TIMEOUT or project['target'] != 'sf32lb57' or '#define CONFIG_SIFLI_EPD_V11 1' not in cfg:
+        raise ValueError('Expected an SF32LB57 V1.1 test project')
+    if app in ('sdmmc', 'sf32lb57_network') and not dedicated_tf:
+        raise ValueError('A dedicated test TF card is required')
+    for key in ('EXAMPLE_FORMAT_IF_MOUNT_FAILED', 'EPD_PWM_FIXTURE', 'TEST_SPI_LOOPBACK'):
+        if f'#define CONFIG_{key} 1' in cfg:
+            raise ValueError(f'Unsafe option for unfixtured testing: {key}')
+    if app == 'sf32lb57_compat':
+        for key, value in [('BUTTON', 34), ('SDA', 3), ('SCL', 4)]:
+            if f'#define CONFIG_TEST_{key} {value}\n' not in cfg:
+                raise ValueError(f'Expected the V1.1 {key} pin')
+    if app == 'sf32lb57_network' and '#define CONFIG_TEST_NETWORK_TF 1' not in cfg:
+        raise ValueError('Enable TEST_NETWORK_TF to run the network + TF test')
+    (manifest,) = (build / 'sifli').glob(f'*/build_{BOARD}/sftool_param.json')
+    binary = manifest.parent / 'main.bin'
+    if binary.read_bytes() != (build / project['app_bin']).read_bytes():
+        raise ValueError('SDK image and IDF application differ')
+    return app, manifest.parents[1]
+
+
+def monitor(app, port, config=''):
+    import serial
+
+    # CH343 control lines must be deasserted before opening the console.
+    uart = serial.Serial(None, 1000000, timeout=0.2, exclusive=True)
+    uart.port = port
+    uart.dtr = uart.rts = False
+    log = ''
+    forced = prompted = False
+    start = time.monotonic()
+    deadline = start + TIMEOUT[app]
+    if app == 'sf32lb57_network':
+        match = re.search(r'#define CONFIG_TEST_NETWORK_ROUNDS (\d+)', config)
+        if not match or not 3 <= int(match[1]) <= 500:
+            raise ValueError('Invalid network test round count')
+        rounds = int(match[1])
+        mode = 'STA only' if '#define CONFIG_TEST_NETWORK_LOCAL_ONLY 1' in config else 'HTTPS'
+        deadline += (90 if mode == 'STA only' else 190) * rounds
+    rebooted = False
+    uart.open()
+    with uart:
+        while time.monotonic() < deadline:
+            chunk = uart.read(4096).decode(errors='replace').replace('\r', '')
+            recent = log[-100:] + chunk
+            log += chunk
+            # A short, one-shot app can finish between sftool closing the
+            # port and the host opening it. Never reboot during storage I/O.
+            if app in ('sf32lb57_epd', 'scan') and not log and not rebooted:
+                if time.monotonic() - start > 2:
+                    uart.write(b'\r\nreboot\r\n')
+                    rebooted = True
+            if not chunk:
+                continue
+            if FATAL.search(recent):
+                return False
+            if app == 'station' and 'got ip:' in log and not forced:
+                # Trigger a real disassociation without taking down the AP.
+                time.sleep(1)
+                # Pace the shell input. The RT-Thread console can drop a burst at 1 Mbaud.
+                for byte in b'\rwifi disc\r':
+                    uart.write(bytes([byte]))
+                    time.sleep(0.02)
+                forced = True
+            if app == 'sf32lb57_network':
+                if '+ TF PASS' not in recent:
+                    continue
+                if f'Testing {rounds} cycles with {mode}' not in log:
+                    return False
+                if '#define CONFIG_TEST_NETWORK_HTTP_PROBE 1' in config:
+                    if 'HEAD status=200 TLS=1 bytes=0' not in log or not re.search(
+                        r'Redirect status=200 TLS=1 bytes=[1-9]', log
+                    ):
+                        return False
+                return check(app, log)
+            if app == 'sf32lb57_compat':
+                if '#define CONFIG_TEST_RUNTIME_STRESS 1' in config:
+                    if 'Runtime stress PASS' in log:
+                        return check(app, log)
+                    continue
+                if not prompted and 'Press button on GPIO 34' in log:
+                    print('Press PA34 now', flush=True)
+                    prompted = True
+                if all(m in log for m in ('Runtime PASS', 'I2C PASS', 'SPI SKIP', 'GPIO PASS')):
+                    print('SPI SKIP (no fixture)')
+                    return True
+            elif app == 'esp_http_client' and 'Finish http example' in log:
+                # The stock example also runs a deliberate invalid-host test.
+                if 'HTTP HEAD request failed' in log:
+                    print('WARN HEAD failed')
+                if re.search(r'HTTP redirect to HTTPS Status = [45]', log):
+                    print('WARN HTTP to HTTPS redirect rejected')
+                return bool(check(app, log))
+            elif check(app, log):
+                return True
+    return False
+
+
+def main():
+    from serial.tools.list_ports import comports
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--port', required=True)
+    parser.add_argument('--serial-number', required=True, help='Expected CH343 USB serial number')
+    parser.add_argument('--dedicated-tf', action='store_true', help='Allow test files on a dedicated FAT32 card')
+    parser.add_argument('builds', nargs='+', type=Path)
+    args = parser.parse_args()
+    cases = [identify(path, args.dedicated_tf) for path in args.builds]
+    env = dict(os.environ, SF_BOARD=BOARD, SF_BOARD_ROOT=str(BSP), ESPPORT=args.port, ESPBAUD='1000000')
+    for build, (app, work) in zip(args.builds, cases):
+        if not any(
+            p.device == args.port and (p.vid, p.pid, p.serial_number) == (0x1A86, 0x55D3, args.serial_number)
+            for p in comports()
+        ):
+            raise SystemExit('CH343 port identity mismatch')
+        print('Flashing', app, flush=True)
+        subprocess.run([sys.executable, ROOT / 'bridge.py', work, 'gcc', 'flash'], env=env, check=True, timeout=120)
+        if not monitor(app, args.port, (build / 'config/sdkconfig.h').read_text()):
+            raise SystemExit(f'{app}: failed or timed out')
+        print('PASS', app, flush=True)
+
+
+if __name__ == '__main__':
+    main()

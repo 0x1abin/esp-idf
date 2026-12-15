@@ -1,0 +1,10 @@
+config SIFLI_BOARD
+    string
+    default "sf32lb57-epd-gyd7n6_hcpu"
+config SIFLI_EPD_V11
+    bool
+    default y
+
+config EPD_ENABLE_TOUCH
+    bool "Power up FT5446 before app_main"
+    default n

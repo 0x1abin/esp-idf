@@ -1,0 +1,149 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Run from an exported IDF shell. Uses temporary copies and never opens a serial port."""
+
+import argparse
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+IDF = Path(__file__).resolve().parents[3]
+APPS = [
+    'examples/get-started/hello_world',
+    'examples/storage/nvs/nvs_rw_value_cxx',
+    'examples/system/esp_event/user_event_loops',
+    'tools/test_apps/system/sf32lb57_compat',
+]
+
+
+BSP = IDF / 'examples/sifli/sf32lb57_epd/components/sifli_board'
+EXTENDED = [
+    'examples/sifli/sf32lb57_epd',
+    'examples/sifli/sf32lb57_network',
+    'examples/system/freertos/real_time_stats',
+    'examples/peripherals/gpio/generic_gpio',
+    'examples/peripherals/uart/uart_echo',
+    'examples/peripherals/timer_group/gptimer',
+    'examples/peripherals/adc/oneshot_read',
+    'examples/peripherals/ledc/ledc_basic',
+    'examples/storage/sd_card/sdmmc',
+    'examples/wifi/scan',
+    'examples/wifi/getting_started/station',
+    'examples/protocols/http_request',
+    'examples/protocols/https_request',
+    'examples/protocols/esp_http_client',
+]
+
+
+def check(project, v2, switch, stress=False):
+    env = os.environ.copy()
+    for key in ('IDF_TARGET', 'IDF_BUILD_V2'):
+        env.pop(key, None)
+    if v2:
+        env['IDF_BUILD_V2'] = 'y'
+
+    def idf(*args):
+        subprocess.run(['idf.py', *args], cwd=project, env=env, check=True)
+
+    if project.name == 'sf32lb57_compat':
+        idf(f'-DEXTRA_COMPONENT_DIRS={BSP}', 'set-target', 'sf32lb57')
+    else:
+        idf('set-target', 'sf32lb57')
+    use_board = project.name in ('sdmmc', 'scan', 'https_request', 'esp_http_client', 'sf32lb57_compat')
+    if use_board:
+        idf(f'-DEXTRA_COMPONENT_DIRS={BSP}', 'build')
+    else:
+        idf('build')
+    build = project / 'build'
+    config = (build / 'config/sdkconfig.h').read_text()
+    assert '#define CONFIG_IDF_TARGET_ARCH_ARM 1' in config
+    assert '#define CONFIG_IDF_TARGET_SF32LB57 1' in config
+    (elf,) = build.glob('*.elf')
+    symbols = subprocess.check_output(['arm-none-eabi-nm', elf], text=True)
+    for symbol in ('app_main', 'rtthread_startup', 'main', 'Reset_Handler', '__Vectors'):
+        assert ' ' + symbol + '\n' in symbols, symbol
+    assert '12020000 R __Vectors' in symbols
+    assert elf.with_suffix('.bin').stat().st_size <= 0x3B2000
+    epd = use_board or project.name in ('sf32lb57_epd', 'sf32lb57_network')
+    assert ('CONFIG_SIFLI_EPD_V11 1' in config) == epd
+    for flag in ('SOC_WIFI_SUPPORTED', 'ESP_HOST_WIFI_ENABLED', 'ESP_WIFI_ENABLED'):
+        assert f'CONFIG_{flag} 1' not in config
+    if project.name in ('scan', 'station', 'http_request', 'https_request', 'esp_http_client', 'sf32lb57_network'):
+        assert 'CONFIG_SIFLI_WIFI_MODULE_AIC8800D40N 1' in config
+        assert 'CONFIG_ESP_WIFI_REMOTE_LIBRARY_CUSTOM 1' in config
+        assert ' T esp_wifi_remote_init' in symbols
+        assert ' T rt_wlan_set_mode' in symbols
+        assert ' T wifi_driver_init' in symbols
+        assert ' T __wrap_dhcp_start' in symbols
+        assert 'CONFIG_EXAMPLE_CONNECT_IPV6 1' not in config
+        (rtconfig,) = (build / 'sifli').glob('*/build_*/rtconfig.h')
+        assert f'AIC8800_RTOS_WIRELESS_PWR_GPIO {9 if epd else -1}\n' in rtconfig.read_text()
+    if project.name == 'sf32lb57_network':
+        assert ('CONFIG_TEST_NETWORK_HTTP_PROBE 1' in config) == stress
+        for symbol in ('mbedtls_threading_set_alt', 'esp_http_client_perform', 'opendir', '__wrap_mmcsd_change'):
+            assert f' T {symbol}\n' in symbols, symbol
+    if project.name == 'hello_world':
+        assert 'wifi_driver_init' not in symbols and 'tcpip_init' not in symbols
+        assert 'BSP_TP_PowerUp' not in symbols
+    if project.name == 'sf32lb57_compat':
+        assert ('CONFIG_TEST_RUNTIME_STRESS 1' in config) == stress
+        assert 'CONFIG_EPD_ENABLE_TOUCH 1' in config
+        assert ' T GPTIM1_IRQHandler' in symbols
+        assert 'init_esp_timer_init_os' in symbols
+        assert '_GLOBAL__sub_I_app_main' in symbols
+        timestamp = elf.stat().st_mtime_ns
+        idf('build')
+        assert elf.stat().st_mtime_ns == timestamp, 'No-op build relinked ELF'
+        if switch:
+            idf('set-target', 'esp32s3')
+            idf('build')
+            assert not (build / 'sifli').exists()
+            assert 'CONFIG_IDF_TARGET_ESP32S3=y' in (project / 'sdkconfig').read_text()
+            assert ('CONFIG_TEST_RUNTIME_STRESS=y' in (project / 'sdkconfig').read_text()) == stress
+    if project.name == 'hello_world':
+        idf('size')
+    idf('fullclean')
+    assert not (build / 'sifli').exists()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--v2', action='store_true')
+    parser.add_argument('--esp32s3', action='store_true', help='also switch the compatibility project to ESP32-S3')
+    parser.add_argument('--stress', action='store_true', help='build the runtime stress and network probe variants')
+    parser.add_argument(
+        '--extended', action='store_true', help='include external Wi-Fi, storage and peripheral examples'
+    )
+    parser.add_argument('--only', nargs='+', choices=[Path(path).name for path in APPS + EXTENDED])
+    options = parser.parse_args()
+    with TemporaryDirectory() as temp:
+        for path in APPS + (EXTENDED if options.extended or options.only else []):
+            if options.only and Path(path).name not in options.only:
+                continue
+            copy = Path(temp) / Path(path).name
+            shutil.copytree(
+                IDF / path,
+                copy,
+                ignore=shutil.ignore_patterns(
+                    'build', 'sdkconfig', 'sdkconfig.old', 'managed_components', 'dependencies.lock'
+                ),
+            )
+            if copy.name == 'sf32lb57_epd':
+                with (copy / 'sdkconfig.defaults').open('a') as defaults:
+                    defaults.write('\nCONFIG_EPD_PWM_FIXTURE=y\n')
+            if copy.name == 'sf32lb57_network':
+                with (copy / 'sdkconfig.defaults').open('a') as defaults:
+                    defaults.write('\nCONFIG_TEST_NETWORK_TF=y\nCONFIG_TEST_NETWORK_SSID="test-fixture"\n')
+                    if options.stress:
+                        defaults.write('CONFIG_TEST_NETWORK_HTTP_PROBE=y\nCONFIG_TEST_NETWORK_ROUNDS=10\n')
+            if copy.name == 'sf32lb57_compat':
+                with (copy / 'sdkconfig.defaults.sf32lb57').open('a') as defaults:
+                    defaults.write('\nCONFIG_EPD_ENABLE_TOUCH=y\n')
+                    if not options.stress:
+                        defaults.write('CONFIG_TEST_SPI_LOOPBACK=y\n')
+                if options.stress:
+                    with (copy / 'sdkconfig.defaults').open('a') as defaults:
+                        defaults.write('\nCONFIG_TEST_RUNTIME_STRESS=y\n')
+            check(copy, options.v2, options.esp32s3, options.stress)
+            print(f'PASS {path}', flush=True)

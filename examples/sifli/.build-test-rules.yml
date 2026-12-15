@@ -1,0 +1,9 @@
+examples/sifli:
+  enable:
+    - if: IDF_TARGET == "sf32lb57"
+  depends_components:
+    - sifli
+    - esp_http_client
+    - esp_event
+    - esp_timer
+    - mbedtls

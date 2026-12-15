@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22)
+set(EXTRA_COMPONENT_DIRS "$ENV{IDF_PATH}/examples/sifli/sf32lb57_epd/components/sifli_board")
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+idf_build_set_property(MINIMAL_BUILD ON)
+project(sf32lb57_network)

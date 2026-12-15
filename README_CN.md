@@ -4,6 +4,8 @@
 
 ESP-IDF 是乐鑫官方推出的物联网开发框架，支持 Windows、Linux 和 macOS 操作系统。
 
+本分支也支持 SiFli SF32LB57 HCPU。参见 [SF32LB57 快速开始、板级接线与兼容范围](components/sifli/README.md)。
+
 # ESP-IDF 版本支持期限
 
 ![支持期限](https://dl.espressif.com/dl/esp-idf/support-periods.svg?v=1)

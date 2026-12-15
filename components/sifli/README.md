@@ -1,0 +1,212 @@
+# SF32LB57 HCPU 快速开始
+
+本分支基于 ESP-IDF release/v6.1，目标名为 `sf32lb57`，默认使用通用 GYD7N6 最小启动配置。
+应用运行在 HCPU 上。V1.1 墨水屏板需要显式引入示例 BSP。烧录前请核对板型、NOR 和引脚。
+
+## 安装和构建
+
+从仓库根目录运行。主机需要 Git、IDF 的 Python 环境依赖、CMake、Ninja 和 uv。
+安装器为 SiFli 单独创建 Python 3.13 环境，使用 SDK 的锁文件安装 SCons 等工具。
+无需激活 SiFli SDK 自己的 export 脚本。
+
+```sh
+./install.sh sf32lb57
+source ./export.sh
+idf.py --list-targets
+cd examples/get-started/hello_world
+idf.py set-target sf32lb57
+idf.py menuconfig
+idf.py build
+idf.py size
+```
+
+也可用 `IDF_TARGET=sf32lb57 idf.py build` 或 `idf.py -DIDF_TARGET=sf32lb57 build` 配置新目录。
+切换已配置的工程用 `set-target`，它会更新工程配置并清理已有构建目录。需要两个工具链时可运行
+`./install.sh esp32s3,sf32lb57`。默认 ESP 工具安装不包含 SiFli。
+IDF 为此目标安装 ARM GNU GCC 14.2.1 和 sftool 0.2.5，SDK 子模块固定在
+`08a1178d01e1e79b8d6ca6ca655bca5f5d87d1d2`，私有仓库需相应的 Git 读取权限。
+调试自定义环境时可指定 `SIFLI_PYTHON` 为装有 SDK 锁定依赖的 Python 可执行文件。
+
+## 备份与烧录
+
+先确认 UART1 设备身份。以下命令中的 PORT 替换为实际设备。备份保存在工程和 build 目录之外，
+请使用新文件名，检查长度恰好为 16777216 字节，并妥善保管可能含有凭据的备份。
+
+```sh
+PORT=/dev/your-board-port
+BACKUP="$HOME/sf32lb57-$(date +%Y%m%d-%H%M%S).bin"
+sftool -p "$PORT" -b 1000000 -c SF32LB57 -m nor read_flash "$BACKUP@0x12000000:0x1000000"
+wc -c "$BACKUP"
+shasum -a 256 "$BACKUP"
+```
+
+确认备份有效后运行 `idf.py -p "$PORT" flash monitor`。UART1 默认 1000000 8N1。
+退出监视器按 Ctrl+]。应用每轮打印 Hello world、芯片、Flash 容量、最小剩余堆并倒计时重启。
+烧录使用 SDK 生成的 `sftool_param.json`，逐项检查路径、大小和地址后调用 `write_flash --verify`。
+不使用全片擦除。不要用 esptool 或 ESP 的分区表工具处理 SiFli 镜像。
+
+| NOR 映射地址 | 用途 | IDF 烧录行为 |
+| --- | --- | --- |
+| 0x12000000–0x12007FFF | FTAB | 写入 |
+| 0x12008000–0x1200FFFF | 板级保留区 | 保留 |
+| 0x12010000–0x1201FFFF | Bootloader | 写入 |
+| 0x12020000–0x123D1FFF | HCPU，最多 0x3B2000 字节 | 写入 |
+| 0x123D2000–0x123D7FFF | nvs，6 个 4 KiB 扇区 | 应用通过 NVS 访问 |
+| 0x123D8000–0x12FFFFFF | 资源、ACPU、蓝牙、波形、文件系统和 DFU | 保留 |
+
+**原 EPD 固件的代码区与新 NVS 有重叠。** 切回完整 EPD 固件可能覆盖 NVS。
+从 EPD 首次迁移过来时这里也可能残留旧数据。先备份，确认可丢弃后才可针对 nvs 分区调用
+`nvs_flash_erase()`。保存的备份只用于同一板型和同一设备。
+
+## 通用配置和板级配置
+
+`sf32lb57` 只表示芯片目标。默认的 [sifli_board](components/sifli_board) 使用
+`sf32lb57-gyd7n6_hcpu`，包括 Cortex-M33、16 MiB NOR、16 MiB PSRAM 和 UART1。
+已实现的封装是 GYD7N6。通用板没有触摸、无线和 TF 卡的供电回调。
+[EPD V1.1 例程](../../examples/sifli/sf32lb57_epd) 用工程内的同名组件覆盖默认板。
+
+在其他工程中复用 V1.1 时，在引入 `project.cmake` 前追加板级组件目录。
+
+```cmake
+list(APPEND EXTRA_COMPONENT_DIRS
+    "$ENV{IDF_PATH}/examples/sifli/sf32lb57_epd/components/sifli_board")
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+project(my_application)
+```
+
+也可以保持原版示例不变。以扫描为例，先配置目标，再加入板级组件。
+
+```sh
+cd "$IDF_PATH/examples/wifi/scan"
+BSP="$IDF_PATH/examples/sifli/sf32lb57_epd/components/sifli_board"
+idf.py set-target sf32lb57
+idf.py -DEXTRA_COMPONENT_DIRS="$BSP" build
+grep CONFIG_SIFLI_BOARD sdkconfig
+```
+
+应看到 `sf32lb57-epd-gyd7n6_hcpu`。命令行指定的目录会缓存到当前构建目录。切回通用配置可执行
+`idf.py -DEXTRA_COMPONENT_DIRS= reconfigure build`，工程自己设置该变量时要同时调整工程。
+`set-target` 或 `fullclean` 后请重新传入命令行选项。板型或组件组合改变时，SDK 产物分目录保存。
+对于带真实接线的工程，烧录前应核对配置和板型。
+
+## 构建和移植
+
+1. IDF CMake v1/v2 解析工程、额外目录、托管组件和内置组件。SF32LB57 的内置组件集合由
+   [platform.cmake](platform.cmake) 提供。工程应在 `idf_component_register` 中声明
+   `REQUIRES` 或 `PRIV_REQUIRES`，尤其是 `esp_wifi`、`esp_netif`、`fatfs`、`esp_adc` 和网络协议组件。
+   缺少移植的组件会在配置或编译时报告。使用 SiFli 原生头文件需声明 `sifli_sdk`，
+   建议将原生 HAL 与 IDF 接口放在不同的翻译单元，避免宏重名或同时操作同一设备。
+2. 平台从最终解析的 `sifli_board` 取板级目录，按依赖选择
+   [profiles](profiles) 中的 core、radio、net、tf 和 adc 配置。SCons 在
+   `build/sifli/<配置摘要>/` 生成 SDK 对象、参数和链接脚本。CMake 链接应用 ELF 一次，
+   SDK 生成引导镜像、FTAB 和 `build_<板型>/sftool_param.json`。顶层保留应用 ELF 和 bin。
+   `idf.py fullclean` 清理所有组合。
+3. 增加板型时复制通用组件到工程的 `components/sifli_board`，在 Kconfig 中设置唯一
+   `SIFLI_BOARD`，按 SDK 规则提供 `board/<板名>/hcpu` 与 `board/<板名>_hcpu`。
+   保留物理分区边界，修改引脚复用、`sifli_board()`、`sifli_board_init()` 和可选的
+   `radio.conf`。每个插槽应列出实际占用的所有引脚和电源回调。没有接线时保留空插槽。
+   驱动通过 `sifli_pins_claim` 和 `sifli_pins_release` 仲裁资源，直接调用 HAL 会绕过这些检查。
+
+## 外接网络
+
+芯片未声明 `SOC_WIFI_SUPPORTED`。使用 `esp_wifi` 时默认选择
+`ESP_WIFI_REMOTE_ENABLED`、`ESP_WIFI_REMOTE_LIBRARY_CUSTOM` 和 `SIFLI_WIFI_MODULE_AIC8800D40N`。
+这里实现了 Wi-Fi Remote 的常用 STA 接口子集，直接对接 SDK 的 AIC8800D40-N 和 RT-Thread WLAN。
+没有 ESP-Hosted 从机，也无需指定 ESP 从芯片。无线驱动适配在 [project/aic](project/aic)，
+SDIO 接线、供电和 PDN 由 BSP 提供。使用 `SIFLI_WIFI_MODULE_NONE` 可排除无线固件，
+对应 API 返回 `ESP_ERR_NOT_SUPPORTED`。
+
+缺少板级描述或 PDN 时，带默认驱动的工程仍可编译，`esp_wifi_init()` 提示引入 BSP 并返回
+`ESP_ERR_INVALID_STATE`。调用方使用 `ESP_ERROR_CHECK` 会因此中止。正常流程为创建默认事件循环和 STA，
+初始化 Wi-Fi，配置 SSID 等参数，再调用 `esp_wifi_start()` 上电枚举。
+应用在 `WIFI_EVENT_STA_START` 调用 `esp_wifi_connect()`，等 `IP_EVENT_STA_GOT_IP` 后使用网络。
+`WIFI_EVENT_STA_CONNECTED` 只表示已关联。断开后由应用控制重试，停止时关闭驱动和模组电源。
+错误或超时需要处理返回值，收发仍在进行时停止操作可能返回 `ESP_ERR_INVALID_STATE`。
+
+网络栈使用 SDK 的单一 lwIP。默认 STA 复用 WLAN 已注册的网卡和 DHCP 客户端。静态地址应先停用 DHCP。
+TLS 客户端使用 IDF 的 mbedTLS、软件密码算法、芯片 TRNG、RT-Thread 互斥和系统时间。
+TLS 1.2 和 1.3 都启用，esp-tls 处理握手后的会话票据。mbedTLS 从 1 KiB 起优先在 PSRAM 分配缓冲区，
+为并发连接、线程栈和 SDMMC DMA 留出内部 SRAM。
+连接 HTTPS 前用 `esp_netif_sntp` 校时并提供适用的 CA。不要关闭证书链或主机名验证。
+测试凭据只在本地 menuconfig 输入。配置文件和固件都可能包含凭据，请勿提交。
+平台日志会过滤原版 station 示例的口令输出，分享日志前仍需检查 SSID、地址和业务内容。
+
+## 源码兼容矩阵
+
+| 组件 | 接口范围 | 当前限制 |
+| --- | --- | --- |
+| esp_system、log | app_main、C++ 构造、芯片信息、重启及原因、时间、随机数、基础 MAC、标签日志、任务看门狗 | 看门狗为软件检测，未监控空闲核心。STA MAC 来自已启动的模组 |
+| freertos | 动态与静态任务、优先级、状态、运行统计、索引通知、队列和队列集、信号量、互斥锁、事件组、Stream/Message Buffer、软件定时器、ISR 和延迟调用 | RT-Thread 单调度器，1 kHz，栈按字节，单核。线程切换计时表 96 项，4 个通知槽 |
+| heap | SRAM、PSRAM、内部 DMA 内存、对齐分配、堆统计和最大块 | 通过 heap_caps_free 释放，普通 realloc 不跨内存池 |
+| esp_driver_gpio | PA00–PA57、输入输出、开漏、上拉或下拉、中断 | 受封装、板级保留及引脚复用限制 |
+| esp_driver_spi | SPI2_HOST 映射 SPI1，模式 0–3、软件 CS、命令和地址、独占、同步和队列收发 | SPI_DMA_DISABLED，整字节，数据阶段等长全双工，队列由任务处理 |
+| esp_driver_i2c | I2C_NUM_0/1 映射 I²C1/2，多设备、探测、收发、组合读、恢复和复位 | 7 位，100–400 kHz，较长前缀的重复起始使用软件开漏时序 |
+| esp_timer、esp_driver_gptimer | GPTIM1 微秒时基与任务回调，GPTIM2 单次、重载和动态报警中断 | GPTimer 仅向上，分频需整除，避免长时间屏蔽溢出中断 |
+| esp_driver_uart | UART_NUM_1/2 映射 USART2/3，收发队列、阻塞读写、事件 | UART1 留给控制台，使用 8 数据位，无硬件流控 |
+| esp_adc、esp_driver_ledc | ADC1 单次原始值与硬件校准，ATIM1 四路 PWM | ADC 12 位、0 dB，外部模拟引脚需匹配板级复用。PWM 共用一个频率 |
+| esp_partition、spi_flash、nvs_flash | Flash 容量、nvs 读写擦除、原版 NVS C/C++ 核心 | 仅 nvs 数据分区，未支持加密 |
+| esp_event、esp_ringbuf | IDF 原版事件循环和环形缓冲区 | 以已移植的 FreeRTOS 接口为限 |
+| fatfs、sdmmc、esp_driver_sdmmc、vfs | SDK DFS + FatFs、文件描述符、stdio、目录、扇区访问 | SDMMC2 四线，单卡 /sdcard，不自动格式化，已挂载时禁止裸写 |
+| esp_wifi、esp_wifi_remote | 扫描、STA、连接与断开、RSSI、MAC、启停 | RAM 配置，异步扫描只接受默认参数，未实现 SoftAP |
+| esp_netif、lwip | 默认 STA、IPv4、DHCP、DNS、静态地址、TCP/UDP、select、SNTP | 单网卡，SNTP 使用 IPv4，未支持混合文件和 Socket 的 select |
+| esp-tls、esp_http_client | 复用 IDF TLS 客户端、HTTP(S) 请求、响应事件、重定向、分块传输 | 客户端模式，需提供信任根与正确的时钟 |
+
+ESP 专属寄存器、汇编、预编译库、双核调度和硬件加密需单独移植。BLE、MQTT、OTA、I²S、USB、显示框架和深度低功耗未纳入本阶段。
+
+## 回归
+
+在导出 IDF 环境后从仓库根目录执行。主机测试需要 C 编译器，构建脚本使用临时副本，保留 Component Manager，
+不访问串口。协议示例依赖共享组件，需启用组件管理器。带 `--esp32s3` 的命令需要同时安装 ESP32-S3 工具链。
+
+```sh
+python -m unittest discover -s components/sifli/tests -p 'test_*.py'
+python components/sifli/tests/build.py --extended
+python components/sifli/tests/build.py --v2 --extended --esp32s3
+python components/sifli/tests/build.py --stress --esp32s3 --only sf32lb57_compat sf32lb57_network
+```
+
+可用 `--only scan station https_request` 缩小范围。构建矩阵检查架构、入口、镜像大小、BSP 选择、
+无线符号与基础工程裁剪，并在综合工程检查增量构建和可选的 ESP32-S3 切换。
+`--stress` 会在综合工程启用无人值守的运行时压测，在网络工程启用十轮并发测试和 HTTP 探测。
+构建脚本使用占位 SSID。真机测试需按示例说明单独配置测试网络和专用卡。
+主机 C 测试只覆盖非阻塞路径和引脚保护。它们无法验证真实中断、时钟、电源时序或射频。
+
+| 验收工程 | 真机观察项 |
+| --- | --- |
+| hello_world、nvs_rw_value_cxx、user_event_loops | 单核和 16 MB，倒计时重启，连续两次重启计数递增，两个事件循环处理消息 |
+| real_time_stats、sf32lb57_compat | 线程运行时间随负载变化，C++、堆、IPC、总线、中断分项通过 |
+| generic_gpio、uart_echo、gptimer、oneshot_read、ledc_basic | 核对测试引脚后验证回环、中断、回显、动态报警、采样和波形。原版 LEDC 在 V1.1 上仅构建 |
+| sdmmc、scan、station | 专用卡挂载和写读、真实 AP 列表、STA 取得 IPv4 及断线恢复 |
+| http_request、https_request、esp_http_client | DNS、Socket、校时和证书检查、响应状态与事件 |
+| [sf32lb57_epd](../../examples/sifli/sf32lb57_epd)、[sf32lb57_network](../../examples/sifli/sf32lb57_network) | 参考板接线检查、错误证书、并发 HTTPS 与文件读写、断电重连和堆变化 |
+
+### V1.1 串口自动回归
+
+先备份 NOR 并用 `python -m serial.tools.list_ports -v` 确认 CH343 序列号。下面的脚本会依次**烧录**
+已构建的 V1.1 工程并校验 UART1 输出。参数是各工程独立的构建目录，均需使用示例 BSP。
+只在插有专用 FAT32 测试卡时传入 `--dedicated-tf`。原版 sdmmc 示例会改写根目录中的
+hello.txt、foo.txt 和 nihao.txt。测试期间不要连接 SPI 回环治具。
+
+```bash
+python components/sifli/tests/hardware.py --port "$PORT" --serial-number "$SERIAL" \
+    --dedicated-tf "$HELLO_BUILD" "$GPTIMER_BUILD" "$SD_BUILD" "$STATION_BUILD" \
+    "$NETWORK_BUILD" "$EPD_BUILD"
+```
+
+每次写入前核对端口、VID、PID 和序列号。串口数据仅在内存解析，station 在首次取得 IPv4 后通过板端命令
+`wifi disc` 主动断开，要求应用重连并再次取得地址。综合工程会提示按 PA34，未接治具时只跳过 SPI 回环。
+只测运行时可在综合工程开启 `CONFIG_TEST_RUNTIME_STRESS`。程序在 100 轮中校验 25,600 条队列消息、
+事件组同步、任务通知、定时器和回收后的堆用量。该模式在 NVS、I²C、SPI 和按键测试之前返回。
+网络工程的 `CONFIG_TEST_NETWORK_LOCAL_ONLY` 用于反复验证 STA、DHCP、TF 读写与资源回收。
+串口脚本按固件中的模式和轮数验收，局域网长测不会报告 TLS 通过。
+
+SF32LB57 使用 `ESP-IDF/sf32lb57` 作为 HTTP 客户端的默认 User-Agent，可通过应用的 `user_agent` 覆盖。
+原版客户端按 GET、POST、两次 HEAD、HTTPS、相对和绝对重定向、跨协议重定向、分块读取和结束标志验收。
+若 httpbin 的 `/redirect-to` 因域名白名单返回 403，脚本会报告失败。可在网络工程启用
+`CONFIG_TEST_NETWORK_HTTP_PROBE`，用目标站点自身的 HTTP 301 验证跨协议跳转与 TLS 证书校验。
+失败立即退出，停留在最后烧录的固件。含网络凭据的构建目录应限制访问，测试结束应清理测试镜像及设备上的凭据。
+
+可用 `python components/sifli/tests/check_uart.py hello_world /path/to/uart.log` 检查已采集的单个工程日志，
+支持的工程见 `--help`。station 需在首次获取地址后断开并恢复测试 AP，日志必须再次获得有效 IPv4 且不含口令。
+uart_echo 通过应用串口发送 `SF32LB57-ECHO`，还应在发送端核对回显。generic_gpio 需两路输入均触发中断。
+脚本只检查串口中可见的标记，波形、实际电平、网络包和功耗仍需另行验证。
