@@ -36,13 +36,13 @@ def action_extract_features(args: str) -> None:
 
 def action_extract_targets(args: str) -> None:
     """
-    Command line arguments starting with "esp" are chip targets. This function selects those and prints them.
+    Select and print chip targets from the installation arguments.
     """
     target_sep = ','
     targets = []
 
     if args:
-        target_args = (arg for arg in args.split() if arg.lower().startswith('esp'))
+        target_args = (arg for arg in args.split() if arg.lower().startswith(('esp', 'sf32lb57')))
         # target_args can be comma-separated lists of chip targets
 
         targets = list(chain.from_iterable(commalist.split(target_sep) for commalist in target_args))

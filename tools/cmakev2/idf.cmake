@@ -464,6 +464,10 @@ function(__init_components)
 
     __get_component_paths(PATHS "${idf_path}/components"
                           OUTPUT idf_components)
+    if(IDF_TARGET STREQUAL "sf32lb57")
+        include("${idf_path}/components/sifli/platform.cmake")
+        sifli_components(idf_components)
+    endif()
     if(COMPONENT_DIRS)
         # The user explicitly stated the locations to search for components.
         # For backward compatibility, check that the paths in
@@ -557,6 +561,9 @@ function(__init_submodules)
         string(REGEX MATCH "(.)[0-9a-f]+ ([^\( ]+) ?" _ignored "${line}")
         set(status "${CMAKE_MATCH_1}")
         set(submodule_path "${CMAKE_MATCH_2}")
+        if(IDF_TARGET STREQUAL "sf32lb57" OR submodule_path STREQUAL "components/sifli/SiFli-SDK")
+            continue() # SiFli SDK dependencies are prepared by its installer.
+        endif()
 
         if("${status}" STREQUAL "-")  # missing submodule
             idf_msg("Initialising new submodule ${submodule_path}...")
@@ -601,6 +608,8 @@ endfunction()
 function(__init_idf_target_arch)
     if(CONFIG_IDF_TARGET_ARCH_XTENSA)
         idf_build_set_property(IDF_TARGET_ARCH "xtensa")
+    elseif(CONFIG_IDF_TARGET_ARCH_ARM)
+        idf_build_set_property(IDF_TARGET_ARCH "arm")
     elseif(CONFIG_IDF_TARGET_ARCH_RISCV)
         idf_build_set_property(IDF_TARGET_ARCH "riscv")
     else()
@@ -788,9 +797,6 @@ __init_idf_path()
 # Determine git executable and set GIT build property.
 __init_git()
 
-# Initialize git submodules.
-__init_submodules()
-
 # Initialize the IDF_VER build property.
 __init_idf_version()
 
@@ -805,6 +811,7 @@ __init_component_manager()
 
 # Set IDF_TARGET.
 __init_idf_target()
+__init_submodules()
 
 # Set IDF_TOOLCHAIN, IDF_TOOLCHAIN_FILE and CMAKE_TOOLCHAIN_FILE.
 __init_toolchain()

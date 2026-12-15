@@ -2033,7 +2033,8 @@ def parse_targets_arg(targets_str: str) -> list[str]:
     targets_str = targets_str.lower()
     targets = targets_str.replace('-', '').split(',')
     if targets == ['all']:
-        return targets_from_tools_json
+        # The external SiFli SDK is opt-in, even for the default ESP tool set.
+        return [target for target in targets_from_tools_json if target != 'sf32lb57']
     else:
         invalid_targets = [t for t in targets if t not in targets_from_tools_json]
         if invalid_targets:
@@ -2731,6 +2732,9 @@ def action_install(args):  # type: ignore
 
         tool_obj.download(tool_version)
         tool_obj.install(tool_version)
+
+    if 'sf32lb57' in parse_targets_arg(args.targets) and ('required' in args.tools or 'all' in args.tools):
+        subprocess.run([sys.executable, os.path.join(g.idf_path, 'components/sifli/install.py')], check=True)
 
 
 def get_wheels_dir() -> str | None:

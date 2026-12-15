@@ -434,6 +434,8 @@ function(__init_common_components)
             list(APPEND requires_common "${idf_target_arch}")
         endif()
 
+    elseif(idf_target STREQUAL "sf32lb57")
+        set(requires_common freertos esp_common esp_system log heap esp_hw_support soc arm)
     elseif("${idf_target}" STREQUAL "linux")
         set(requires_common freertos esp_hw_support heap log soc hal esp_rom esp_common esp_system linux
                             esp_stdio)

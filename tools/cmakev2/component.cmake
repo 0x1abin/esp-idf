@@ -457,6 +457,9 @@ function(__get_component_interface_or_die)
 
     __get_component_interface(COMPONENT "${ARG_COMPONENT}" OUTPUT component_interface)
     if("${component_interface}" STREQUAL "NOTFOUND")
+        if(IDF_TARGET STREQUAL "sf32lb57" AND EXISTS "$ENV{IDF_PATH}/components/${ARG_COMPONENT}/CMakeLists.txt")
+            idf_die("Component '${ARG_COMPONENT}' is not ported to SF32LB57. See components/sifli/README.md.")
+        endif()
         idf_build_get_property(components_discovered COMPONENTS_DISCOVERED)
         idf_die("Failed to resolve component '${ARG_COMPONENT}'.\n"
                 "Available components: ${components_discovered}")

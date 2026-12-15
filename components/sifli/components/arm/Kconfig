@@ -1,0 +1,37 @@
+config FREERTOS_NUMBER_OF_CORES
+    int
+    default 1
+config LOG_DEFAULT_LEVEL
+    int
+    default 3
+config LOG_MAXIMUM_LEVEL
+    int
+    default 3
+menu "SiFli SF32LB57"
+    config FREERTOS_UNICORE
+        bool
+        default y
+    config FREERTOS_HZ
+        int
+        default 1000
+    config ESPTOOLPY_MONITOR_BAUD
+        int
+        default 1000000
+    config ESP_MAIN_TASK_STACK_SIZE
+        int "app_main stack size (bytes)"
+        range 2048 65536
+        default 8192
+endmenu
+
+config ESP_SYSTEM_EVENT_QUEUE_SIZE
+    int
+    default 32
+config ESP_ERR_TO_NAME_LOOKUP
+    bool
+    default y
+config ESP_TIMER_TASK_AFFINITY
+    int
+    default 0
+config ESP_TIMER_ISR_AFFINITY_CPU0
+    bool
+    default y

@@ -473,7 +473,9 @@ function(__project_info test_components)
     idf_build_get_property(COMPONENT_KCONFIGS KCONFIGS)
     idf_build_get_property(COMPONENT_KCONFIGS_PROJBUILD KCONFIG_PROJBUILDS)
 
-    __generate_gdbinit()
+    if(NOT CONFIG_IDF_TARGET_SF32LB57)
+        __generate_gdbinit()
+    endif()
     idf_build_get_property(gdbinit_files_prefix_map GDBINIT_FILES_PREFIX_MAP)
     idf_build_get_property(gdbinit_files_symbols GDBINIT_FILES_SYMBOLS)
     idf_build_get_property(gdbinit_files_py_extensions GDBINIT_FILES_PY_EXTENSIONS)
@@ -676,6 +678,15 @@ function(__project_init components_var test_components_var)
         endif()
         if(EXCLUDE_COMPONENTS AND component_name IN_LIST EXCLUDE_COMPONENTS)
             set(include 0)
+        endif()
+        if(IDF_TARGET STREQUAL "sf32lb57" AND NOT COMPONENTS)
+            # These components pull in SDK startup hooks, even with --gc-sections.
+            # Follow explicit dependencies for optional hardware and middleware.
+            __component_get_property(origin ${component_target} COMPONENT_SOURCE)
+            if(origin STREQUAL "idf_components" AND component_name MATCHES
+               "^(esp_wifi|esp_wifi_remote|lwip|esp_netif|esp_http_client|tcp_transport|mbedtls|esp-tls|fatfs|sdmmc|esp_driver_sdmmc|esp_adc)$")
+                set(include 0)
+            endif()
         endif()
         if(include)
             list(APPEND components ${component_name})
@@ -1047,79 +1058,83 @@ macro(project project_name)
     idf_build_get_property(idf_path IDF_PATH)
     idf_build_get_property(python PYTHON)
 
-    set(idf_size ${python} -m esp_idf_size)
+    if(CONFIG_IDF_TARGET_SF32LB57)
+        include("${idf_path}/components/sifli/platform.cmake")
+        sifli_firmware(${project_elf})
+    else()
+        set(idf_size ${python} -m esp_idf_size)
 
-    # Add size targets, depend on map file, run esp_idf_size
-    # OUTPUT_JSON is passed for compatibility reasons, SIZE_OUTPUT_FORMAT
-    # environment variable is recommended and has higher priority
-    add_custom_target(size
-        COMMAND ${CMAKE_COMMAND}
-        -D "IDF_SIZE_TOOL=${idf_size}"
-        -D "MAP_FILE=${mapfile}"
-        -D "OUTPUT_JSON=${OUTPUT_JSON}"
-        -P "${idf_path}/tools/cmake/run_size_tool.cmake"
-        DEPENDS ${mapfile}
-        USES_TERMINAL
-        VERBATIM
-    )
-
-    add_custom_target(size-files
-        COMMAND ${CMAKE_COMMAND}
-        -D "IDF_SIZE_TOOL=${idf_size}"
-        -D "IDF_SIZE_MODE=--files"
-        -D "MAP_FILE=${mapfile}"
-        -D "OUTPUT_JSON=${OUTPUT_JSON}"
-        -P "${idf_path}/tools/cmake/run_size_tool.cmake"
-        DEPENDS ${mapfile}
-        USES_TERMINAL
-        VERBATIM
-    )
-
-    add_custom_target(size-components
-        COMMAND ${CMAKE_COMMAND}
-        -D "IDF_SIZE_TOOL=${idf_size}"
-        -D "IDF_SIZE_MODE=--archives"
-        -D "MAP_FILE=${mapfile}"
-        -D "OUTPUT_JSON=${OUTPUT_JSON}"
-        -P "${idf_path}/tools/cmake/run_size_tool.cmake"
-        DEPENDS ${mapfile}
-        USES_TERMINAL
-        VERBATIM
-    )
-
-    unset(idf_size)
-
-    # Add DFU build and flash targets
-    __add_dfu_targets()
-
-    # Add uf2 related targets
-    idf_build_get_property(idf_path IDF_PATH)
-    idf_build_get_property(python PYTHON)
-    idf_build_get_property(target IDF_TARGET)
-
-    set(UF2_ARGS --json "${CMAKE_CURRENT_BINARY_DIR}/flasher_args.json")
-    set(UF2_CMD ${python} "${idf_path}/tools/mkuf2.py" write --chip ${target})
-
-    add_custom_target(uf2
-        COMMAND ${CMAKE_COMMAND}
-        -D "IDF_PATH=${idf_path}"
-        -D "UF2_CMD=${UF2_CMD}"
-        -D "UF2_ARGS=${UF2_ARGS};-o;${CMAKE_CURRENT_BINARY_DIR}/uf2.bin"
-        -P "${idf_path}/tools/cmake/run_uf2_cmds.cmake"
-        USES_TERMINAL
-        VERBATIM
+        # Add size targets, depend on map file, run esp_idf_size
+        # OUTPUT_JSON is passed for compatibility reasons, SIZE_OUTPUT_FORMAT
+        # environment variable is recommended and has higher priority
+        add_custom_target(size
+            COMMAND ${CMAKE_COMMAND}
+            -D "IDF_SIZE_TOOL=${idf_size}"
+            -D "MAP_FILE=${mapfile}"
+            -D "OUTPUT_JSON=${OUTPUT_JSON}"
+            -P "${idf_path}/tools/cmake/run_size_tool.cmake"
+            DEPENDS ${mapfile}
+            USES_TERMINAL
+            VERBATIM
         )
 
-    add_custom_target(uf2-app
-        COMMAND ${CMAKE_COMMAND}
-        -D "IDF_PATH=${idf_path}"
-        -D "UF2_CMD=${UF2_CMD}"
-        -D "UF2_ARGS=${UF2_ARGS};-o;${CMAKE_CURRENT_BINARY_DIR}/uf2-app.bin;--bin;app"
-        -P "${idf_path}/tools/cmake/run_uf2_cmds.cmake"
-        USES_TERMINAL
-        VERBATIM
+        add_custom_target(size-files
+            COMMAND ${CMAKE_COMMAND}
+            -D "IDF_SIZE_TOOL=${idf_size}"
+            -D "IDF_SIZE_MODE=--files"
+            -D "MAP_FILE=${mapfile}"
+            -D "OUTPUT_JSON=${OUTPUT_JSON}"
+            -P "${idf_path}/tools/cmake/run_size_tool.cmake"
+            DEPENDS ${mapfile}
+            USES_TERMINAL
+            VERBATIM
         )
 
+        add_custom_target(size-components
+            COMMAND ${CMAKE_COMMAND}
+            -D "IDF_SIZE_TOOL=${idf_size}"
+            -D "IDF_SIZE_MODE=--archives"
+            -D "MAP_FILE=${mapfile}"
+            -D "OUTPUT_JSON=${OUTPUT_JSON}"
+            -P "${idf_path}/tools/cmake/run_size_tool.cmake"
+            DEPENDS ${mapfile}
+            USES_TERMINAL
+            VERBATIM
+        )
+
+        unset(idf_size)
+
+        # Add DFU build and flash targets
+        __add_dfu_targets()
+
+        # Add uf2 related targets
+        idf_build_get_property(idf_path IDF_PATH)
+        idf_build_get_property(python PYTHON)
+        idf_build_get_property(target IDF_TARGET)
+
+        set(UF2_ARGS --json "${CMAKE_CURRENT_BINARY_DIR}/flasher_args.json")
+        set(UF2_CMD ${python} "${idf_path}/tools/mkuf2.py" write --chip ${target})
+
+        add_custom_target(uf2
+            COMMAND ${CMAKE_COMMAND}
+            -D "IDF_PATH=${idf_path}"
+            -D "UF2_CMD=${UF2_CMD}"
+            -D "UF2_ARGS=${UF2_ARGS};-o;${CMAKE_CURRENT_BINARY_DIR}/uf2.bin"
+            -P "${idf_path}/tools/cmake/run_uf2_cmds.cmake"
+            USES_TERMINAL
+            VERBATIM
+            )
+
+        add_custom_target(uf2-app
+            COMMAND ${CMAKE_COMMAND}
+            -D "IDF_PATH=${idf_path}"
+            -D "UF2_CMD=${UF2_CMD}"
+            -D "UF2_ARGS=${UF2_ARGS};-o;${CMAKE_CURRENT_BINARY_DIR}/uf2-app.bin;--bin;app"
+            -P "${idf_path}/tools/cmake/run_uf2_cmds.cmake"
+            USES_TERMINAL
+            VERBATIM
+            )
+    endif()
     idf_build_executable(${project_elf})
 
     __project_info("${test_components}")

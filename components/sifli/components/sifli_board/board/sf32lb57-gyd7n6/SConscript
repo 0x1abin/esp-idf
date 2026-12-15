@@ -1,0 +1,9 @@
+import os
+from building import *
+
+cwd = GetCurrentDir()
+base = os.path.join(os.environ['SIFLI_SDK'], 'customer', 'boards', 'sf32lb57-dpi-hdk_base')
+VariantDir('sdk_base', base, duplicate=0)
+src = ['bsp_pinmux.c', 'sdk_base/bsp_init.c', 'sdk_base/bsp_power.c']
+group = DefineGroup('Generic_Board', src, depend=[], CPPPATH=[cwd, base, os.path.join(base, '../include')])
+Return('group')

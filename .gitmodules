@@ -159,3 +159,7 @@
 	path = components/bt/controller/lib_esp32s31/esp32s31-bt-lib
 	url = ../../espressif/esp32s31-bt-lib.git
 	shallow = true
+[submodule "components/sifli/SiFli-SDK"]
+	path = components/sifli/SiFli-SDK
+	url = https://github.com/jingxbw-work/SiFli-SDK.git
+	update = none

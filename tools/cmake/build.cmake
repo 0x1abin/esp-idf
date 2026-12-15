@@ -308,6 +308,10 @@ function(__build_init idf_path)
     idf_build_get_property(idf_path IDF_PATH)
     idf_build_get_property(prefix __PREFIX)
     file(GLOB component_dirs "${idf_path}/components/*")
+    if(target STREQUAL "sf32lb57")
+        include("${idf_path}/components/sifli/platform.cmake")
+        sifli_components(component_dirs)
+    endif()
     list(SORT component_dirs)
     foreach(component_dir ${component_dirs})
         # A potential component must be a directory
@@ -319,7 +323,9 @@ function(__build_init idf_path)
         endif()
     endforeach()
 
-    if("${target}" STREQUAL "linux")
+    if(target STREQUAL "sf32lb57")
+        idf_build_set_property(__COMPONENT_REQUIRES_COMMON "freertos;esp_common;esp_system;log;heap;esp_hw_support;soc")
+    elseif("${target}" STREQUAL "linux")
         set(requires_common freertos esp_hw_support heap log soc hal esp_rom esp_common esp_system linux esp_stdio)
         idf_build_set_property(__COMPONENT_REQUIRES_COMMON "${requires_common}")
     else()
@@ -377,6 +383,10 @@ function(__build_resolve_and_add_req var component_target req type)
     __component_get_target(_req_target ${req})
     __component_get_property(_component_name ${component_target} COMPONENT_NAME)
     if(NOT _req_target)
+        if(IDF_TARGET STREQUAL "sf32lb57" AND EXISTS "$ENV{IDF_PATH}/components/${req}/CMakeLists.txt")
+            message(FATAL_ERROR "Component '${_component_name}' requires '${req}', which is not ported to SF32LB57. "
+                                "See components/sifli/README.md for supported components.")
+        endif()
         message(FATAL_ERROR
                 "Failed to resolve component '${req}' required by component '${_component_name}': unknown name.")
     endif()
@@ -618,6 +628,8 @@ macro(idf_build_process target)
 
     if("${target}" STREQUAL "esp32" OR "${target}" STREQUAL "esp32s2" OR "${target}" STREQUAL "esp32s3")
         idf_build_set_property(IDF_TARGET_ARCH "xtensa")
+    elseif("${target}" STREQUAL "sf32lb57")
+        idf_build_set_property(IDF_TARGET_ARCH "arm")
     elseif("${target}" STREQUAL "linux")
         # No arch specified for linux host builds at the moment
         idf_build_set_property(IDF_TARGET_ARCH "")
@@ -827,7 +839,7 @@ macro(idf_build_process target)
         # Create flash targets early so components can attach images to them.
         # These targets will be appended with actual esptool command later
         # in the build process when __idf_build_setup_flash_targets() is called.
-        if(NOT BOOTLOADER_BUILD AND NOT ESP_TEE_BUILD AND NOT "${target}" STREQUAL "linux")
+        if(NOT BOOTLOADER_BUILD AND NOT ESP_TEE_BUILD AND NOT "${target}" MATCHES "^(linux|sf32lb57)$")
             __build_create_flash_targets()
         endif()
 

@@ -876,6 +876,12 @@ function(__project_default)
     idf_create_config_report("${executable}"
                              TARGET config-report)
 
+    if(CONFIG_IDF_TARGET_SF32LB57)
+        include("$ENV{IDF_PATH}/components/sifli/platform.cmake")
+        sifli_firmware(${executable})
+        idf_build_generate_depgraph("${executable}")
+        return()
+    endif()
     idf_create_uf2("${executable}"
                    TARGET uf2)
     idf_create_uf2("${executable}"

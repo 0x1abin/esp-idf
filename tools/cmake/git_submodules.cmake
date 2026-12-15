@@ -36,6 +36,9 @@ else()
             string(REGEX MATCH "(.)[0-9a-f]+ ([^\( ]+) ?" _ignored "${line}")
             set(status "${CMAKE_MATCH_1}")
             set(submodule_path "${CMAKE_MATCH_2}")
+            if(IDF_TARGET STREQUAL "sf32lb57" OR submodule_path STREQUAL "components/sifli/SiFli-SDK")
+                continue() # SiFli SDK dependencies are prepared by its installer.
+            endif()
 
             if("${status}" STREQUAL "-")  # missing submodule
                 message(STATUS "Initialising new submodule ${submodule_path}...")

@@ -1,0 +1,7 @@
+import os
+Import('SIFLI_SDK')
+objs = SConscript(os.path.join(SIFLI_SDK, 'SConscript'), variant_dir='sifli_sdk', duplicate=0)
+from building import GetDepend
+if GetDepend('AIC_WLAN_AIC8800D40N'):
+    objs += SConscript('aic/SConscript')
+Return('objs')

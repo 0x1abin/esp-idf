@@ -60,8 +60,17 @@ mainmenu "Espressif IoT Development Framework Configuration"
         bool
         default "n"
 
+    config IDF_TARGET_SF32LB57
+        bool
+        default y if IDF_TARGET="sf32lb57"
+        select IDF_TARGET_ARCH_ARM
+
+    config IDF_TARGET_ARCH_ARM
+        bool
+
     config IDF_TARGET_ARCH
         string
+        default "arm" if IDF_TARGET_ARCH_ARM
         default "riscv" if IDF_TARGET_ARCH_RISCV
         default "xtensa" if IDF_TARGET_ARCH_XTENSA
 
@@ -177,6 +186,7 @@ mainmenu "Espressif IoT Development Framework Configuration"
 
 
     menu "Build type"
+        depends on !IDF_TARGET_SF32LB57
 
         choice APP_BUILD_TYPE
             prompt "Application build type"
@@ -754,6 +764,7 @@ mainmenu "Espressif IoT Development Framework Configuration"
 
         choice COMPILER_ORPHAN_SECTIONS
             prompt "Orphan sections handling"
+            default COMPILER_ORPHAN_SECTIONS_PLACE if IDF_TARGET_SF32LB57
             default COMPILER_ORPHAN_SECTIONS_ERROR
             depends on !IDF_TARGET_LINUX
             help

@@ -165,6 +165,11 @@ def action_extensions(base_actions: dict, project_path: str) -> dict:
         project_built = os.path.exists(os.path.join(args.build_dir, 'project_description.json'))
         target_selected = project_built or get_selected_target(args)
 
+        if get_selected_target(args) == 'sf32lb57':
+            if not args.port:
+                raise FatalError('Specify the SiFli UART with -p PORT')
+            no_reset = True
+            monitor_baud = monitor_baud or os.environ.get('IDF_MONITOR_BAUD', '1000000')
         detected_target = None
 
         if not project_built:
@@ -244,6 +249,9 @@ def action_extensions(base_actions: dict, project_path: str) -> dict:
             monitor_args += ['--decode-panic', 'backtrace']
 
         elf_list = [str(elf) for elf in Path(args.build_dir).rglob('*.elf')]
+        if project_desc['target'] == 'sf32lb57':
+            # The SDK staging area includes stripped and duplicate application ELFs.
+            elf_list = [elf_file] if os.path.isfile(elf_file) else []
         if elf_list:
             if elf_file and elf_file in elf_list:
                 # prepend the main app elf file to the list; make sure it is the first one
@@ -287,6 +295,14 @@ def action_extensions(base_actions: dict, project_path: str) -> dict:
             raise FatalError('Error: --trust-flash-content cannot be used with -a/--all.')
         ensure_build_directory(args, ctx.info_name)
         project_desc = _get_project_desc(ctx, args)
+        if project_desc['target'] == 'sf32lb57':
+            if action != 'flash' or extra_args or flash_all or trust_flash_content or force or trace:
+                raise FatalError('SF32LB57 supports plain flash with verification only')
+            if not args.port:
+                raise FatalError('Specify the SiFli UART with -p PORT')
+            baud = args.baud if ctx._parameter_source['baud'] == ParameterSource.COMMANDLINE else 1000000
+            run_target('flash', args, {'ESPPORT': args.port, 'ESPBAUD': str(baud)}, interactive=True)
+            return
         if project_desc['target'] == 'linux':
             yellow_print('skipping flash since running on linux...')
             return
@@ -317,6 +333,10 @@ def action_extensions(base_actions: dict, project_path: str) -> dict:
         RunTool('esptool', esptool_args, args.build_dir, hints=not args.no_hints, interactive=True)()
 
     def global_callback(ctx: Context, global_args: dict, tasks: PropertyDict) -> None:
+        incompatible = {'erase-flash', 'erase-region', 'merge-bin', 'encrypted-flash', 'encrypted-app-flash',
+                        'app-flash', 'bootloader-flash', 'partition-table-flash', 'efuse-summary'}
+        if any(task.name in incompatible for task in tasks) and get_selected_target(global_args) == 'sf32lb57':
+            raise FatalError('This ESP flash operation is unavailable on SF32LB57')
         encryption = any([task.name in ('encrypted-flash', 'encrypted-app-flash') for task in tasks])
         if encryption:
             for task in tasks:
