@@ -189,6 +189,10 @@ tools/test_apps/system/sf32lb57_compat:
     - if: IDF_TARGET not in ["sf32lb57", "esp32s3"]
       reason: This test uses the SF32LB57 EPD board or an ESP32-S3 fixture with two I2C controllers.
 
+tools/test_apps/system/sf32lb57_http:
+  enable:
+    - if: IDF_TARGET == "sf32lb57"
+
 tools/test_apps/system/startup:
   disable:
     - if: CONFIG_NAME == "main_task_cpu1" and IDF_TARGET not in ["esp32", "esp32s3"]

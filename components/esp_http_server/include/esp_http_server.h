@@ -118,7 +118,12 @@ typedef void* httpd_handle_t;
  */
 typedef enum http_method httpd_method_t;
 
+#if CONFIG_IDF_TARGET_SF32LB57
+// The SiFli SDK ABI uses short enums. Reserve a value outside HTTP_METHOD_MAP.
+#define HTTP_ANY ((httpd_method_t)UINT8_MAX)
+#else
 #define HTTP_ANY INT_MAX
+#endif
 
 /**
  * @brief  Prototype for freeing context data (if any)

@@ -17,6 +17,8 @@ out = Path(rtconfig.OUTPUT_DIR)
 if GetDepend('RT_USING_LWIP'):
     # Reserve 0..31 for the SDK's DFS descriptors, including standard I/O.
     env.Append(CPPDEFINES=['LWIP_SOCKET_OFFSET=32'])
+    if GetDepend('RT_LWIP_NETIF_LOOPBACK'):
+        env.Prepend(CPPPATH=[os.path.abspath('lwip_loopback')])
 archives = []
 if GetDepend('AIC_WLAN_AIC8800D40N'):
     # Match the official driver's MAX_AP_COUNT for a complete scan batch.
@@ -79,6 +81,8 @@ if 'platform' in COMMAND_LINE_TARGETS:
         save('sdk.rsp', '\n'.join(flags))
         net = [flag for flag in flags if any(part in flag for part in
             ('/rtthread/include', '/components/finsh', '/components/drivers/include', '/components/net/lwip/', '/components/net/netdev/', '/components/libc/', '/build_sf32', '-DHAVE_CCONFIG_H', '-DRT_USING_NEWLIB'))]
+        if GetDepend('RT_LWIP_NETIF_LOOPBACK'):
+            net.insert(0, '-isystem"' + os.path.abspath('lwip_loopback') + '"')
         save('net.rsp', '\n'.join(net))
         args = ['-Wl,--no-wchar-size-warning,--gc-sections,-u,Reset_Handler', '-eentry',
                 '-specs=nosys.specs', '-T"' + str(script.resolve()) + '"']
