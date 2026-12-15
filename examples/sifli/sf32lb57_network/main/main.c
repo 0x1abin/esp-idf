@@ -13,6 +13,9 @@
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
 #include "mbedtls/x509.h"
+#include "lwip/sockets.h"
+#include "lwip/priv/sockets_priv.h"
+#include "lwip/sys.h"
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -24,11 +27,30 @@ extern const char wrong_ca[] asm("_binary_local_server_cert_pem_start");
 static const char *tag = "epd_test";
 static EventGroupHandle_t events;
 enum { UP = 1, DOWN = 2, WORKER1 = 4, WORKER2 = 8, FAILED = 16, STOPPED = 32 };
+static unsigned stack_free[2];
+
+// Snapshot after the workers and radio have stopped. This is an SDK lwIP
+// diagnostic, not part of the public IDF socket API.
+static unsigned sockets_in_use(void)
+{
+    unsigned count = 0;
+    SYS_ARCH_DECL_PROTECT(level);
+    SYS_ARCH_PROTECT(level);
+    for (unsigned i = 0; i < NUM_SOCKETS; i++) {
+        struct lwip_sock *socket = lwip_socket_dbg_get_socket(LWIP_SOCKET_OFFSET + i);
+        if (socket && socket->conn)
+            count++;
+    }
+    SYS_ARCH_UNPROTECT(level);
+    return count;
+}
 
 static void state(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP)
         xEventGroupSetBits(events, UP);
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED)
+        ESP_LOGI(tag, "STA associated");
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         const wifi_event_sta_disconnected_t *ev = data;
         ESP_LOGI(tag, "STA disconnected (reason %u)", (unsigned)ev->reason);
@@ -99,11 +121,11 @@ static esp_err_t request(bool negative, bool *retry)
     esp_err_t cause = ESP_OK;
     if (rc)
         cause = esp_http_client_get_and_clear_last_tls_error(client, &code, &flags);
-    if (negative) {
-        rc = rc && (flags & MBEDTLS_X509_BADCERT_NOT_TRUSTED) ? ESP_OK : ESP_FAIL;
-    } else if (rc == ESP_ERR_HTTP_CONNECT && !code && !flags) {
+    if (rc == ESP_ERR_HTTP_CONNECT && !code && !flags) {
         // Retry only a failed TCP connection, before sending the GET.
         *retry = cause == ESP_ERR_ESP_TLS_FAILED_CONNECT_TO_HOST || cause == ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT;
+    } else if (negative) {
+        rc = rc && (flags & MBEDTLS_X509_BADCERT_NOT_TRUSTED) ? ESP_OK : ESP_FAIL;
     } else if (!rc && esp_http_client_get_status_code(client) != 200)
         rc = ESP_FAIL;
     if (rc)
@@ -113,15 +135,22 @@ static esp_err_t request(bool negative, bool *retry)
     esp_http_client_cleanup(client);
     return rc;
 }
-static void worker(void *arg)
+static esp_err_t checked_get(bool negative)
 {
     bool retry;
-    esp_err_t rc = request(false, &retry);
-    if (retry) {
+    esp_err_t rc = request(negative, &retry);
+    for (unsigned attempt = 1; retry && attempt <= 2; ++attempt) {
         ESP_LOGW(tag, "Retrying HTTPS connection");
-        vTaskDelay(pdMS_TO_TICKS(1000));
-        rc = request(false, &retry);
+        vTaskDelay(pdMS_TO_TICKS(1000 * attempt));
+        rc = request(negative, &retry);
     }
+    return rc;
+}
+
+static void worker(void *arg)
+{
+    esp_err_t rc = checked_get(false);
+    stack_free[(uintptr_t)arg == WORKER2] = uxTaskGetStackHighWaterMark(NULL);
     xEventGroupSetBits(events, (uintptr_t)arg | (rc ? FAILED : 0));
     vTaskDelete(NULL);
 }
@@ -187,8 +216,9 @@ static esp_err_t storage(sdmmc_card_t *card, uint32_t round)
     return esp_vfs_fat_sdcard_unmount(ROOT, card);
 }
 
-static void cycle(unsigned round, bool https)
+static bool cycle(unsigned round, bool https)
 {
+    bool passed = true;
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     wifi_config_t cfg = {.sta = {.ssid = CONFIG_TEST_NETWORK_SSID, .password = CONFIG_TEST_NETWORK_PASSWORD}};
     xEventGroupClearBits(events, 0x3f);
@@ -196,15 +226,23 @@ static void cycle(unsigned round, bool https)
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));
     ESP_ERROR_CHECK(esp_wifi_start());
-    // A scan can miss the AP. Retry a completed failed join, never a pending one.
+    // The join worker must be idle before a second connection is started.
+    // On an IPv4 timeout stop the radio first, including its DHCP client.
     for (unsigned attempt = 1; ; ++attempt) {
         xEventGroupClearBits(events, UP | DOWN);
         ESP_ERROR_CHECK(esp_wifi_connect());
         EventBits_t state = xEventGroupWaitBits(events, UP | DOWN, pdFALSE, pdFALSE, pdMS_TO_TICKS(60000));
         if (state == UP)
             break;
-        if (!(state & DOWN) || attempt >= 3)
+        if (attempt >= 3)
             ESP_ERROR_CHECK(ESP_FAIL);
+        if (!(state & DOWN)) {
+            ESP_LOGW(tag, "STA IPv4 timeout, restarting radio");
+            ESP_ERROR_CHECK(esp_wifi_stop());
+            ESP_ERROR_CHECK((xEventGroupWaitBits(events, STOPPED, pdTRUE, pdTRUE, pdMS_TO_TICKS(5000)) & STOPPED)
+                                ? ESP_OK : ESP_ERR_TIMEOUT);
+            ESP_ERROR_CHECK(esp_wifi_start());
+        }
         ESP_LOGW(tag, "Retrying STA join");
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
@@ -220,8 +258,7 @@ static void cycle(unsigned round, bool https)
         ESP_ERROR_CHECK(esp_netif_sntp_init(&time));
         ESP_ERROR_CHECK(esp_netif_sntp_sync_wait(pdMS_TO_TICKS(30000)));
         esp_netif_sntp_deinit();
-        bool retry;
-        ESP_ERROR_CHECK(request(true, &retry));
+        ESP_ERROR_CHECK(checked_get(true));
         ESP_LOGI(tag, "Invalid CA rejected");
 #ifdef CONFIG_TEST_NETWORK_HTTP_PROBE
         ESP_ERROR_CHECK(probe_http(true));
@@ -235,14 +272,14 @@ static void cycle(unsigned round, bool https)
                                                                                                     : ESP_FAIL);
     if (https) {
         for (uintptr_t bit = WORKER1; bit <= WORKER2; bit <<= 1)
-            ESP_ERROR_CHECK(xTaskCreate(worker, "https", 16384, (void *)bit, 3, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
+            ESP_ERROR_CHECK(xTaskCreate(worker, "https", 12288, (void *)bit, 3, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
     }
     ESP_ERROR_CHECK(storage(card, round));
     if (https) {
         const EventBits_t both = WORKER1 | WORKER2;
-        EventBits_t done = xEventGroupWaitBits(events, both, pdFALSE, pdTRUE, pdMS_TO_TICKS(100000));
-        ESP_LOGI(tag, "Minimum free SRAM %u", (unsigned)esp_get_minimum_free_heap_size());
-        ESP_ERROR_CHECK((done & (both | FAILED | DOWN)) == both ? ESP_OK : ESP_FAIL);
+        EventBits_t done = xEventGroupWaitBits(events, both, pdFALSE, pdTRUE, pdMS_TO_TICKS(130000));
+        ESP_ERROR_CHECK((done & (both | DOWN)) == both ? ESP_OK : ESP_FAIL);
+        passed = !(done & FAILED);
     }
     ESP_ERROR_CHECK(esp_wifi_disconnect());
     ESP_ERROR_CHECK((xEventGroupWaitBits(events, DOWN, pdFALSE, pdTRUE, pdMS_TO_TICKS(10000)) & DOWN) ? ESP_OK
@@ -251,6 +288,7 @@ static void cycle(unsigned round, bool https)
     ESP_ERROR_CHECK((xEventGroupWaitBits(events, STOPPED, pdFALSE, pdTRUE, pdMS_TO_TICKS(5000)) & STOPPED) ? ESP_OK
                                                                                                            : ESP_FAIL);
     ESP_ERROR_CHECK(esp_wifi_deinit());
+    return passed;
 }
 
 void app_main(void)
@@ -278,11 +316,23 @@ void app_main(void)
     ESP_LOGI(tag, "Testing %u cycles with %s", (unsigned)CONFIG_TEST_NETWORK_ROUNDS,
              https ? "HTTPS" : "STA only");
     size_t base = 0, ext = 0;
+    unsigned failed = 0, sockets = sockets_in_use();
     for (unsigned round = 1; round <= CONFIG_TEST_NETWORK_ROUNDS; ++round) {
-        cycle(round, https);
+        if (!cycle(round, https)) {
+            ++failed;
+            ESP_LOGE(tag, "HTTPS cycle %u failed", round);
+        }
         vTaskDelay(pdMS_TO_TICKS(1500));
         size_t now = esp_get_free_heap_size(), ps = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
         ESP_LOGI(tag, "Cycle %u free SRAM %u PSRAM %u", round, (unsigned)now, (unsigned)ps);
+        unsigned active = sockets_in_use(), main_free = uxTaskGetStackHighWaterMark(NULL);
+        ESP_LOGI(tag, "Resources %u min %u largest %u stacks %u %u %u sockets %u/%u", round,
+                 (unsigned)esp_get_minimum_free_heap_size(),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                 main_free, stack_free[0], stack_free[1], active, sockets);
+        ESP_ERROR_CHECK(active == sockets ? ESP_OK : ESP_ERR_INVALID_STATE);
+        ESP_ERROR_CHECK(main_free >= 1024 && (!https || (stack_free[0] >= 1024 && stack_free[1] >= 1024))
+                            ? ESP_OK : ESP_ERR_NO_MEM);
         if (round == 1) {
             base = now;
             ext = ps;
@@ -295,5 +345,7 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_event_loop_delete_default());
     vEventGroupDelete(events);
     ESP_ERROR_CHECK(esp_netif_deinit());
+    ESP_LOGI(tag, "HTTPS failed cycles %u", failed);
+    ESP_ERROR_CHECK(failed ? ESP_FAIL : ESP_OK);
     ESP_LOGI(tag, "%s", https ? "Network + TF PASS" : "STA + TF PASS");
 }
