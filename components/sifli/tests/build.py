@@ -19,6 +19,7 @@ APPS = [
 
 BSP = IDF / 'examples/sifli/sf32lb57_epd/components/sifli_board'
 EXTENDED = [
+    'tools/test_apps/system/sf32lb57_http',
     'examples/sifli/sf32lb57_epd',
     'examples/sifli/sf32lb57_network',
     'examples/system/freertos/real_time_stats',
@@ -79,9 +80,16 @@ def check(project, v2, switch, stress=False):
         assert 'CONFIG_EXAMPLE_CONNECT_IPV6 1' not in config
         (rtconfig,) = (build / 'sifli').glob('*/build_*/rtconfig.h')
         assert f'AIC8800_RTOS_WIRELESS_PWR_GPIO {9 if epd else -1}\n' in rtconfig.read_text()
+    if project.name == 'esp_http_client':
+        assert (' T __wrap_lwip_select' in symbols) == stress
     if project.name == 'sf32lb57_network':
         assert ('CONFIG_TEST_NETWORK_HTTP_PROBE 1' in config) == stress
         for symbol in ('mbedtls_threading_set_alt', 'esp_http_client_perform', 'opendir', '__wrap_mmcsd_change'):
+            assert f' T {symbol}\n' in symbols, symbol
+    if project.name == 'sf32lb57_http':
+        assert 'CONFIG_HTTPD_WS_SUPPORT 1' in config and 'CONFIG_LWIP_NETIF_LOOPBACK 1' in config
+        assert 'wifi_driver_init' not in symbols
+        for symbol in ('httpd_start', 'httpd_ws_send_frame', 'netif_loop_output', 'esp_http_client_perform'):
             assert f' T {symbol}\n' in symbols, symbol
     if project.name == 'hello_world':
         assert 'wifi_driver_init' not in symbols and 'tcpip_init' not in symbols
@@ -132,6 +140,9 @@ if __name__ == '__main__':
             if copy.name == 'sf32lb57_epd':
                 with (copy / 'sdkconfig.defaults').open('a') as defaults:
                     defaults.write('\nCONFIG_EPD_PWM_FIXTURE=y\n')
+            if copy.name == 'esp_http_client' and options.stress:
+                with (copy / 'sdkconfig.defaults').open('a') as defaults:
+                    defaults.write('\nCONFIG_SIFLI_LWIP_CONNECT_TRACE=y\n')
             if copy.name == 'sf32lb57_network':
                 with (copy / 'sdkconfig.defaults').open('a') as defaults:
                     defaults.write('\nCONFIG_TEST_NETWORK_TF=y\nCONFIG_TEST_NETWORK_SSID="test-fixture"\n')

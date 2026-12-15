@@ -2,14 +2,22 @@
 """Check the UART transcript of a flashed example, without accessing a device."""
 
 import argparse
+import json
 import re
 from ipaddress import IPv4Address
 from pathlib import Path
 
 FATAL = re.compile(
-    r'hard fault|assertion failed|thread:\S+ +abort!|stack overflow|FAIL line \d+|ESP_ERROR_CHECK failed',
+    r'hard fault|assertion failed|thread:\S+ +abort!|stack overflow|has overflowed|'
+    r'assert failed|FAIL line \d+|ESP_ERROR_CHECK failed',
     re.I,
 )
+EXIT_CODES = {'PASS': 0, 'FAIL': 1, 'SKIP': 3, 'EXTERNAL': 4}
+RESOURCES = re.compile(r'Resources (\d+) min (\d+) largest (\d+) stacks (\d+) (\d+) (\d+) sockets (\d+)/(\d+)')
+
+
+def resource_samples(log):
+    return [tuple(map(int, row)) for row in RESOURCES.findall(log)]
 
 
 def check_network(log):
@@ -32,8 +40,58 @@ def check_network(log):
     samples = [tuple(map(int, match)) for match in re.findall(r'Cycle (\d+) free SRAM (\d+) PSRAM (\d+)', log)]
     if [n for n, _, _ in samples] != list(range(1, count + 1)):
         return False
+    if re.search(r'HTTPS cycle \d+ failed|HTTPS failed cycles [1-9]', log):
+        return False
+    # Accept older transcripts without metrics. Never accept a truncated
+    # metrics series or an in-use socket after the radio has stopped.
+    if 'Resources ' in log or 'HTTPS failed cycles' in log:
+        resources = resource_samples(log)
+        if [r[0] for r in resources] != list(range(1, count + 1)):
+            return False
+        if re.findall(r'HTTPS failed cycles (\d+)', log) != ['0']:
+            return False
+        for _, minimum, largest, main, first_worker, second_worker, active, baseline in resources:
+            if not minimum or not largest or active != baseline or main < 1024:
+                return False
+            if https and min(first_worker, second_worker) < 1024:
+                return False
     _, sram, psram = samples[0]
     return all(a and b and a + 4096 >= sram and b + 4096 >= psram for _, a, b in samples)
+
+
+def http_missing(log):
+    # The stock example issues two REST sequences, an encoded query, a
+    # native GET/POST pair and two chunked uploads. One successful request
+    # must not hide an earlier timeout with the same method.
+    expected = {
+        'GET': 4,
+        'POST': 5,
+        'PUT': 2,
+        'PATCH': 2,
+        'DELETE': 2,
+        'HEAD': 2,
+        'Relative path redirect': 1,
+        'Absolute path redirect': 1,
+        'Absolute path redirect (manual)': 1,
+        'Stream reader': 1,
+        'chunk encoding': 1,
+        'redirect to HTTPS': 1,
+    }
+    missing = []
+    for action, count in expected.items():
+        statuses = re.findall(rf'HTTP {re.escape(action)} Status = (\d{{3}})', log)
+        if len(statuses) != count or not all(code.startswith('2') for code in statuses):
+            missing.append(action)
+    positive, invalid, tail = log.partition('HTTPS request with invalid url')
+    if not re.search(r'HTTPS Status = 2\d\d', positive):
+        missing.append('HTTPS')
+    if not invalid or 'Error perform http request' not in tail.partition('HTTP native request')[0]:
+        missing.append('invalid URL rejection')
+    if 'Chunked encoding test passed' not in log or 'Async chunked encoding test passed' not in log:
+        missing.append('chunked uploads')
+    if 'Finish http example' not in log:
+        missing.append('finish')
+    return missing
 
 
 def check(app, log):
@@ -113,22 +171,11 @@ def check(app, log):
     if app == 'https_request':
         return re.search(r'Connection established.*bytes written.*Reading HTTP response.*HTTP/1\.[01] 2\d\d', log, re.S)
     if app == 'esp_http_client':
-        required = (
-            'GET',
-            'POST',
-            'Relative path redirect',
-            'Absolute path redirect',
-            'chunk encoding',
-            'redirect to HTTPS',
-        )
-        return (
-            'Finish http example' in log
-            and len(re.findall(r'HTTP HEAD Status = 2\d\d', log)) == 2
-            and all(re.search(rf'HTTP {action} Status = 2\d\d', log) for action in required)
-            and re.search(r'HTTPS Status = 2\d\d', log)
-        )
+        return not http_missing(log)
     if app == 'sf32lb57_epd':
         return 'FT5446 probe PASS' in log and re.search(r'VBAT raw \d+', log)
+    if app == 'sf32lb57_http':
+        return re.search(r'Local HTTP PASS 10 x 3 redirects.*Local WebSocket PASS.*HTTP server stop PASS', log, re.S)
     if app == 'sf32lb57_network':
         return check_network(log)
     if app == 'sf32lb57_compat' and 'Runtime stress PASS' in log:
@@ -143,6 +190,36 @@ def check(app, log):
     return app == 'sf32lb57_compat' and all(
         marker in log for marker in ['Runtime PASS', 'I2C PASS', 'SPI PASS', 'GPIO PASS', 'Compatibility PASS']
     )
+
+
+def evaluate(app, log):
+    """Whitelist fields for reporting. Never copy logs, credentials or addresses."""
+    result = {'app': app, 'status': 'PASS' if check(app, log) else 'FAIL'}
+    if FATAL.search(log):
+        result['fatal'] = True
+    if app == 'esp_http_client':
+        missing = http_missing(log)
+        result['missing'] = missing
+        if 'HTTP redirect to HTTPS Status = 403' in log:
+            result['cross_site_http_status'] = 403
+            if missing == ['redirect to HTTPS'] and not result.get('fatal'):
+                result['status'] = 'EXTERNAL'
+    elif app == 'sf32lb57_compat' and not result.get('fatal'):
+        if all(m in log for m in ('Runtime PASS', 'I2C PASS', 'SPI SKIP', 'GPIO PASS')):
+            result.update(status='SKIP', skipped=['SPI loopback'])
+    elif app == 'sf32lb57_network':
+        rows = resource_samples(log)
+        result['cycles'] = len(re.findall(r'Cycle \d+ free SRAM', log))
+        result['failed_https_cycles'] = [int(i) for i in re.findall(r'HTTPS cycle (\d+) failed', log)]
+        result['tcp_retries'] = log.count('Retrying HTTPS connection')
+        result['sta_retries'] = log.count('Retrying STA join')
+        result['ipv4_restarts'] = log.count('STA IPv4 timeout, restarting radio')
+        if rows:
+            result['minimum_sram'] = min(r[1] for r in rows)
+            result['minimum_largest_block'] = min(r[2] for r in rows)
+            result['minimum_stack_free'] = [min(r[index] for r in rows) for index in (3, 4, 5)]
+            result['max_extra_sockets'] = max(r[6] - r[7] for r in rows)
+    return result
 
 
 if __name__ == '__main__':
@@ -166,11 +243,12 @@ if __name__ == '__main__':
             'esp_http_client',
             'sf32lb57_compat',
             'sf32lb57_epd',
+            'sf32lb57_http',
             'sf32lb57_network',
         ],
     )
     parser.add_argument('transcript', type=Path)
     args = parser.parse_args()
-    if not check(args.app, args.transcript.read_text(errors='replace')):
-        raise SystemExit('Required UART markers missing or invalid')
-    print('PASS', args.app)
+    result = evaluate(args.app, args.transcript.read_text(errors='replace'))
+    print(json.dumps(result))
+    raise SystemExit(EXIT_CODES[result['status']])

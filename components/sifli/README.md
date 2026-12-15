@@ -136,7 +136,7 @@ TLS 1.2 和 1.3 都启用，esp-tls 处理握手后的会话票据。mbedTLS 从
 | 组件 | 接口范围 | 当前限制 |
 | --- | --- | --- |
 | esp_system、log | app_main、C++ 构造、芯片信息、重启及原因、时间、随机数、基础 MAC、标签日志、任务看门狗 | 看门狗为软件检测，未监控空闲核心。STA MAC 来自已启动的模组 |
-| freertos | 动态与静态任务、优先级、状态、运行统计、索引通知、队列和队列集、信号量、互斥锁、事件组、Stream/Message Buffer、软件定时器、ISR 和延迟调用 | RT-Thread 单调度器，1 kHz，栈按字节，单核。线程切换计时表 96 项，4 个通知槽 |
+| freertos | 动态与静态任务、优先级、状态、运行统计、索引通知与旧值查询、静态缓冲查询、ISR 队列窥视、队列和队列集、信号量、互斥锁、事件组、Stream/Message Buffer、软件定时器、ISR 和延迟调用 | RT-Thread 单调度器，1 kHz，栈按字节，单核。线程切换计时表 96 项，4 个通知槽，WithCaps 任务仅接受内部 SRAM 兼容能力 |
 | heap | SRAM、PSRAM、内部 DMA 内存、对齐分配、堆统计和最大块 | 通过 heap_caps_free 释放，普通 realloc 不跨内存池 |
 | esp_driver_gpio | PA00–PA57、输入输出、开漏、上拉或下拉、中断 | 受封装、板级保留及引脚复用限制 |
 | esp_driver_spi | SPI2_HOST 映射 SPI1，模式 0–3、软件 CS、命令和地址、独占、同步和队列收发 | SPI_DMA_DISABLED，整字节，数据阶段等长全双工，队列由任务处理 |
@@ -150,6 +150,7 @@ TLS 1.2 和 1.3 都启用，esp-tls 处理握手后的会话票据。mbedTLS 从
 | esp_wifi、esp_wifi_remote | 扫描、STA、连接与断开、RSSI、MAC、启停 | RAM 配置，异步扫描只接受默认参数，未实现 SoftAP |
 | esp_netif、lwip | 默认 STA、IPv4、DHCP、DNS、静态地址、TCP/UDP、select、SNTP | 单网卡，SNTP 使用 IPv4，未支持混合文件和 Socket 的 select |
 | esp-tls、esp_http_client | 复用 IDF TLS 客户端、HTTP(S) 请求、响应事件、重定向、分块传输 | 客户端模式，需提供信任根与正确的时钟 |
+| esp_http_server | 原版 HTTP 服务器、URI 路由、WebSocket 升级和收发 | 服务器控制通道使用 IPv4 回环，未适配 HTTPS 服务器 |
 
 ESP 专属寄存器、汇编、预编译库、双核调度和硬件加密需单独移植。BLE、MQTT、OTA、I²S、USB、显示框架和深度低功耗未纳入本阶段。
 
@@ -178,6 +179,7 @@ python components/sifli/tests/build.py --stress --esp32s3 --only sf32lb57_compat
 | generic_gpio、uart_echo、gptimer、oneshot_read、ledc_basic | 核对测试引脚后验证回环、中断、回显、动态报警、采样和波形。原版 LEDC 在 V1.1 上仅构建 |
 | sdmmc、scan、station | 专用卡挂载和写读、真实 AP 列表、STA 取得 IPv4 及断线恢复 |
 | http_request、https_request、esp_http_client | DNS、Socket、校时和证书检查、响应状态与事件 |
+| [sf32lb57_http](../../tools/test_apps/system/sf32lb57_http) | 板内 HTTP 重定向、WebSocket 握手和回显、服务器停止，全程无需 AP |
 | [sf32lb57_epd](../../examples/sifli/sf32lb57_epd)、[sf32lb57_network](../../examples/sifli/sf32lb57_network) | 参考板接线检查、错误证书、并发 HTTPS 与文件读写、断电重连和堆变化 |
 
 ### V1.1 串口自动回归
@@ -189,7 +191,7 @@ hello.txt、foo.txt 和 nihao.txt。测试期间不要连接 SPI 回环治具。
 
 ```bash
 python components/sifli/tests/hardware.py --port "$PORT" --serial-number "$SERIAL" \
-    --dedicated-tf "$HELLO_BUILD" "$GPTIMER_BUILD" "$SD_BUILD" "$STATION_BUILD" \
+    --report results.jsonl --dedicated-tf "$HELLO_BUILD" "$GPTIMER_BUILD" "$SD_BUILD" "$STATION_BUILD" \
     "$NETWORK_BUILD" "$EPD_BUILD"
 ```
 
@@ -201,10 +203,27 @@ python components/sifli/tests/hardware.py --port "$PORT" --serial-number "$SERIA
 串口脚本按固件中的模式和轮数验收，局域网长测不会报告 TLS 通过。
 
 SF32LB57 使用 `ESP-IDF/sf32lb57` 作为 HTTP 客户端的默认 User-Agent，可通过应用的 `user_agent` 覆盖。
-原版客户端按 GET、POST、两次 HEAD、HTTPS、相对和绝对重定向、跨协议重定向、分块读取和结束标志验收。
-若 httpbin 的 `/redirect-to` 因域名白名单返回 403，脚本会报告失败。可在网络工程启用
+原版客户端按两轮 REST、编码查询、原生请求、HTTPS、重定向、流读取、分块收发及错误 URL 拒绝逐项计数。
+遇到 TCP 超时，可启用 `CONFIG_SIFLI_LWIP_CONNECT_TRACE` 后重新编译。诊断只在可写等待超时时采样最大被监听描述符，
+不会延长应用设置的等待时间。检查 `syn_sent`、重传次数 `rtx`、待确认和未发送队列、重传计时器刻度及 Socket 占用量。
+如唯一异常是 httpbin 的 `/redirect-to` 返回 403，会归入外部服务限制。可在网络工程启用
 `CONFIG_TEST_NETWORK_HTTP_PROBE`，用目标站点自身的 HTTP 301 验证跨协议跳转与 TLS 证书校验。
-失败立即退出，停留在最后烧录的固件。含网络凭据的构建目录应限制访问，测试结束应清理测试镜像及设备上的凭据。
+
+`--report` 新建 JSON Lines 文件，只写状态、失败项目和数值指标。退出码为 PASS 0、FAIL 1、SKIP 3、EXTERNAL 4。
+缺少 SPI 治具且其余检查通过时标为 SKIP。FAIL 会中止后续烧录，其余状态继续执行。未进入测试的参数错误或设备身份不符会直接退出。
+
+### 清理网络测试镜像
+
+保留各次烧录的构建目录并限制访问。等文件写入结束，使用未启用 PWM、未编入凭据的原版 V1.1 BSP 自检镜像执行以下命令。
+每个可能含凭据的旧镜像都要列出，旧镜像只用于确定覆盖范围。命令会烧录并校验 BSP 自检工程。
+
+```bash
+python components/sifli/tests/hardware.py --port "$PORT" --serial-number "$SERIAL" \
+    --scrub-from "$NETWORK_BUILD" --scrub-from "$CLIENT_BUILD" "$EPD_BUILD"
+```
+
+脚本在临时副本中把自检应用用 0xFF 填充到最大镜像的 4 KiB 边界，拒绝越过 HCPU 上限。该流程保留 NVS、原有资源区和本机备份。
+它不会擦除未列出的更长固件尾部，也不会清理应用自行写入 NVS 或卡上的数据。完成后另行清理本机含凭据的构建目录。
 
 可用 `python components/sifli/tests/check_uart.py hello_world /path/to/uart.log` 检查已采集的单个工程日志，
 支持的工程见 `--help`。station 需在首次获取地址后断开并恢复测试 AP，日志必须再次获得有效 IPv4 且不含口令。

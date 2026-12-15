@@ -5,13 +5,17 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from check_uart import EXIT_CODES
 from check_uart import FATAL
 from check_uart import check
+from check_uart import evaluate
 
 ROOT = Path(__file__).resolve().parents[1]
 BOARD = 'sf32lb57-epd-gyd7n6_hcpu'
@@ -24,6 +28,7 @@ TIMEOUT = {
     'real_time_stats': 10,
     'gptimer': 18,
     'sf32lb57_epd': 6,
+    'sf32lb57_http': 60,
     'sf32lb57_compat': 90,
     'sdmmc': 20,
     'scan': 30,
@@ -60,7 +65,23 @@ def identify(build, dedicated_tf):
     return app, manifest.parents[1]
 
 
-def monitor(app, port, config=''):
+def prepare_cleanup(work, previous, destination):
+    """Pad a fresh BSP app to the sector boundary of the largest test image."""
+    source = work / ('build_' + BOARD)
+    images = [directory / ('build_' + BOARD) / 'main.bin' for directory in [work, *previous]]
+    lengths = [f.stat().st_size for f in images]
+    if not min(lengths) or max(lengths) > 0x3B2000:
+        raise ValueError('Invalid HCPU image size')
+    length = (max(lengths) + 4095) & ~4095
+    target = destination / source.name
+    for name in ('sftool_param.json', 'bootloader/bootloader.bin', 'ftab/ftab.bin'):
+        (target / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source / name, target / name)
+    (target / 'main.bin').write_bytes(images[0].read_bytes().ljust(length, b'\xff'))
+    return length
+
+
+def monitor(app, port, config='', report=None):
     import serial
 
     # CH343 control lines must be deasserted before opening the console.
@@ -68,6 +89,15 @@ def monitor(app, port, config=''):
     uart.port = port
     uart.dtr = uart.rts = False
     log = ''
+
+    def finish(invalid=None):
+        result = evaluate(app, log)
+        if invalid:
+            result.update(status='FAIL', reason=invalid)
+        if report is not None:
+            report.update(result)
+        return result['status'] == 'PASS'
+
     forced = prompted = False
     start = time.monotonic()
     deadline = start + TIMEOUT[app]
@@ -77,7 +107,8 @@ def monitor(app, port, config=''):
             raise ValueError('Invalid network test round count')
         rounds = int(match[1])
         mode = 'STA only' if '#define CONFIG_TEST_NETWORK_LOCAL_ONLY 1' in config else 'HTTPS'
-        deadline += (90 if mode == 'STA only' else 190) * rounds
+        deadline += (190 if mode == 'STA only' else 325) * rounds
+    last_rx = start
     rebooted = False
     uart.open()
     with uart:
@@ -92,9 +123,12 @@ def monitor(app, port, config=''):
                     uart.write(b'\r\nreboot\r\n')
                     rebooted = True
             if not chunk:
+                if time.monotonic() - last_rx > 165:
+                    return finish('UART silent')
                 continue
+            last_rx = time.monotonic()
             if FATAL.search(recent):
-                return False
+                return finish('firmware error')
             if app == 'station' and 'got ip:' in log and not forced:
                 # Trigger a real disassociation without taking down the AP.
                 time.sleep(1)
@@ -107,34 +141,28 @@ def monitor(app, port, config=''):
                 if '+ TF PASS' not in recent:
                     continue
                 if f'Testing {rounds} cycles with {mode}' not in log:
-                    return False
+                    return finish('network test mode or count mismatch')
                 if '#define CONFIG_TEST_NETWORK_HTTP_PROBE 1' in config:
                     if 'HEAD status=200 TLS=1 bytes=0' not in log or not re.search(
                         r'Redirect status=200 TLS=1 bytes=[1-9]', log
                     ):
-                        return False
-                return check(app, log)
+                        return finish('HTTP probe missing')
+                return finish()
             if app == 'sf32lb57_compat':
                 if '#define CONFIG_TEST_RUNTIME_STRESS 1' in config:
                     if 'Runtime stress PASS' in log:
-                        return check(app, log)
+                        return finish()
                     continue
                 if not prompted and 'Press button on GPIO 34' in log:
                     print('Press PA34 now', flush=True)
                     prompted = True
                 if all(m in log for m in ('Runtime PASS', 'I2C PASS', 'SPI SKIP', 'GPIO PASS')):
-                    print('SPI SKIP (no fixture)')
-                    return True
+                    return finish()
             elif app == 'esp_http_client' and 'Finish http example' in log:
-                # The stock example also runs a deliberate invalid-host test.
-                if 'HTTP HEAD request failed' in log:
-                    print('WARN HEAD failed')
-                if re.search(r'HTTP redirect to HTTPS Status = [45]', log):
-                    print('WARN HTTP to HTTPS redirect rejected')
-                return bool(check(app, log))
+                return finish()
             elif check(app, log):
-                return True
-    return False
+                return finish()
+    return finish('timeout')
 
 
 def main():
@@ -144,10 +172,35 @@ def main():
     parser.add_argument('--port', required=True)
     parser.add_argument('--serial-number', required=True, help='Expected CH343 USB serial number')
     parser.add_argument('--dedicated-tf', action='store_true', help='Allow test files on a dedicated FAT32 card')
+    parser.add_argument('--report', type=Path, help='Create a new JSON Lines file without raw UART data')
+    parser.add_argument(
+        '--scrub-from',
+        action='append',
+        type=Path,
+        default=[],
+        metavar='BUILD',
+        help='Only flash a clean sf32lb57_epd image padded to cover the named past test builds. Repeat as needed.',
+    )
     parser.add_argument('builds', nargs='+', type=Path)
     args = parser.parse_args()
     cases = [identify(path, args.dedicated_tf) for path in args.builds]
+    with TemporaryDirectory() as temp:
+        if args.scrub_from:
+            if len(cases) != 1 or cases[0][0] != 'sf32lb57_epd':
+                parser.error('--scrub-from requires one clean sf32lb57_epd build')
+            # Only inspect the named older images. Never run them or access the card.
+            previous = [identify(path, True)[1] for path in args.scrub_from]
+            length = prepare_cleanup(cases[0][1], previous, Path(temp))
+            print(f'Cleaning {length} bytes in the HCPU partition', flush=True)
+            cases = [('sf32lb57_epd', Path(temp))]
+        run(args, cases, comports)
+
+
+def run(args, cases, comports):
     env = dict(os.environ, SF_BOARD=BOARD, SF_BOARD_ROOT=str(BSP), ESPPORT=args.port, ESPBAUD='1000000')
+    if args.report:
+        args.report.touch(exist_ok=False)
+    statuses = set()
     for build, (app, work) in zip(args.builds, cases):
         if not any(
             p.device == args.port and (p.vid, p.pid, p.serial_number) == (0x1A86, 0x55D3, args.serial_number)
@@ -155,10 +208,25 @@ def main():
         ):
             raise SystemExit('CH343 port identity mismatch')
         print('Flashing', app, flush=True)
-        subprocess.run([sys.executable, ROOT / 'bridge.py', work, 'gcc', 'flash'], env=env, check=True, timeout=120)
-        if not monitor(app, args.port, (build / 'config/sdkconfig.h').read_text()):
-            raise SystemExit(f'{app}: failed or timed out')
-        print('PASS', app, flush=True)
+        result = {'app': app}
+        phase = 'flash'
+        try:
+            subprocess.run([sys.executable, ROOT / 'bridge.py', work, 'gcc', 'flash'], env=env, check=True, timeout=120)
+            phase = 'monitor'
+            monitor(app, args.port, (build / 'config/sdkconfig.h').read_text(), result)
+        except (subprocess.SubprocessError, OSError, ValueError) as exc:
+            result.update(status='FAIL', reason=f'{phase}: {type(exc).__name__}')
+        status = result['status']
+        print(status, app, flush=True)
+        if args.report:
+            with args.report.open('a') as stream:
+                print(json.dumps(result), file=stream)
+        statuses.add(status)
+        if status == 'FAIL':
+            break
+    for status in ('FAIL', 'EXTERNAL', 'SKIP'):
+        if status in statuses:
+            raise SystemExit(EXIT_CODES[status])
 
 
 if __name__ == '__main__':

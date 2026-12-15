@@ -11,6 +11,7 @@ from unittest.mock import patch
 from hardware import BOARD
 from hardware import identify
 from hardware import monitor
+from hardware import prepare_cleanup
 
 
 class HardwareTests(unittest.TestCase):
@@ -29,6 +30,26 @@ class HardwareTests(unittest.TestCase):
         (out / 'sftool_param.json').touch()
         (out / 'main.bin').write_bytes(b'app')
         (self.build / 'app.bin').write_bytes(b'app')
+
+    def test_scrub_is_bounded_and_does_not_reuse_test_data(self):
+        newer = self.work / ('build_' + BOARD)
+        for name in ('ftab/ftab.bin', 'bootloader/bootloader.bin'):
+            (newer / name).parent.mkdir()
+            (newer / name).write_bytes(b'boot')
+        older = self.build / 'previous' / newer.name
+        older.mkdir(parents=True)
+        past = older / 'main.bin'
+        past.write_bytes(b'x' * 4097)
+        target = self.build / 'temp'
+        self.assertEqual(prepare_cleanup(self.work, [older.parent], target), 8192)
+        self.assertEqual((target / newer.name / 'main.bin').read_bytes(), b'app' + b'\xff' * 8189)
+        self.assertEqual((newer / 'main.bin').read_bytes(), b'app')
+        self.assertEqual(past.stat().st_size, 4097)
+        for length in (0, 0x3B2001):
+            with past.open('wb') as stream:
+                stream.truncate(length)
+            with self.assertRaises(ValueError):
+                prepare_cleanup(self.work, [older.parent], target)
 
     def test_tf_requires_opt_in(self):
         with self.assertRaises(ValueError):
