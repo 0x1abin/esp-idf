@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from check_uart import resource_samples
@@ -54,6 +55,21 @@ MARKERS = [
     'LAN errors PASS',
 ]
 EXIT = {'PASS': 0, 'FAIL': 1, 'SKIP': 3, 'UNAVAILABLE': 4}
+
+
+@contextmanager
+def awake():
+    """Keep the Mac awake only while the local server and UART reader are needed."""
+    tool = shutil.which('caffeinate') if sys.platform == 'darwin' else None
+    if not tool:
+        yield
+        return
+    # Idle assertion on battery, plus system sleep protection on AC. No display or settings changes.
+    with subprocess.Popen([tool, '-i', '-s', '-w', str(os.getpid())], env={'PATH': os.defpath}) as guard:
+        try:
+            yield
+        finally:
+            guard.terminate()
 
 
 def interface(name):
@@ -196,7 +212,9 @@ class Samples:
         if re.findall(r'LAN HTTP (\d+) PASS', log) != list(map(str, range(1, 11))):
             missing.append('HTTP')
         ids = list(range(1, rounds + 1))
-        if list(map(int, re.findall(r'LAN DHCP (\d+)', log))) != ids:
+        leases = list(map(int, re.findall(r'LAN DHCP (\d+)', log)))
+        result['missing_leases'] = sorted(set(ids) - set(leases))
+        if leases != ids:
             missing.append('DHCP')
         clocks = list(map(int, re.findall(r'LAN clock delta (-?\d+) ms', log)))
         if len(clocks) != 1 or abs(clocks[0]) > 2000:
@@ -226,6 +244,7 @@ class Samples:
 
         samples = resource_samples(log)
         free = {int(n): (int(s), int(p)) for n, s, p in re.findall(r'Cycle (\d+) free SRAM (\d+) PSRAM (\d+)', log)}
+        result['missing_samples'] = sorted(set(ids) - {row[0] for row in samples})
         if [row[0] for row in samples] != ids or any(row[1] < 24576 for row in samples):
             missing.append('SRAM / samples')
         if missing or lines:
@@ -266,9 +285,19 @@ def run(args, directory, result):
         identity(args)
         local = interface(args.interface)
         ssid, password = credentials()
-        with Lab(
-            local, directory, args.rounds, args.domain, args.http_port, args.https_port, args.dns_port, args.ntp_port
-        ) as lab:
+        with (
+            awake(),
+            Lab(
+                local,
+                directory,
+                args.rounds,
+                args.domain,
+                args.http_port,
+                args.https_port,
+                args.dns_port,
+                args.ntp_port,
+            ) as lab,
+        ):
             print('LAN ports', lab.ports, flush=True)
             phase = 'build'
             clean, _ = build(directory, 'sf32lb57_epd', {})
@@ -282,8 +311,10 @@ def run(args, directory, result):
                 flash(args, work)
                 phase = 'monitor'
                 start = time.monotonic()
+                wall_start = time.time()
                 monitor('sf32lb57_network', args.port, cfg, result, capture.observe)
                 result['duration_seconds'] = round(time.monotonic() - start, 1)
+                result['wall_seconds'] = round(time.time() - wall_start, 1)
                 rows = capture.assess(result, args.rounds)
                 result['server_missing'] = lab.missing()
                 result['server'] = dict(lab.snapshot())
@@ -332,6 +363,7 @@ def report(path, result, rows):
             ('reason', '原因'),
             ('cleanup', '清理及 BSP 自检'),
             ('duration_seconds', '串口监测时长 (s)'),
+            ('wall_seconds', '实际经过时间 (s)'),
             ('clock_delta_ms', '时钟偏差 ms'),
             ('requests', '双路 HTTPS 请求数'),
             ('first_success', '首次成功 GET 数'),

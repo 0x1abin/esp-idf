@@ -162,6 +162,18 @@ class Measurements(unittest.TestCase):
             creds.assert_not_called()
             flash.assert_not_called()
 
+    def test_idle_assertion_released_on_failure(self):
+        with (
+            patch('lan_test.sys.platform', 'darwin'),
+            patch('lan_test.shutil.which', return_value='/usr/bin/caffeinate'),
+            patch('lan_test.subprocess.Popen') as popen,
+        ):
+            with self.assertRaises(TimeoutError), lan_test.awake():
+                raise TimeoutError
+            self.assertIn('-i', popen.call_args.args[0])
+            self.assertIn('-s', popen.call_args.args[0])
+            popen.return_value.__enter__.return_value.terminate.assert_called_once()
+
     def test_no_tf_skip(self):
         result = {}
         self.assertEqual(lan_test.run(SimpleNamespace(dedicated_tf=False), None, result), [])
@@ -172,6 +184,7 @@ class Measurements(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmp,
             redirect_stdout(StringIO()),
             patch('lan_test.identity'),
+            patch('lan_test.awake'),
             patch('lan_test.interface', return_value=ipaddress.ip_interface('192.0.2.1/24')),
             patch('lan_test.credentials', return_value=('sample', 'secret')),
             patch.object(Lab, '__enter__', lambda lab: lab),
