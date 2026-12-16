@@ -1345,6 +1345,8 @@ class IDFTool:
         if not downloaded:
             fatal('Failed to download, and retry count has expired')
             print_hints_on_download_error(str(err))
+            if self.get_supported_targets() == ['sf32lb57']:
+                info('Check GitHub access and HTTPS_PROXY, then retry ./install.sh sf32lb57')
             raise SystemExit(1)
 
     def install(self, version: str) -> None:
@@ -2624,6 +2626,8 @@ def action_download(args):  # type: ignore
     If not, prints appropriate message to stderr and raise SystemExit() exception.
     """
     tools_spec = parse_tools_arg(args.tools)
+    if 'sf32lb57' in parse_targets_arg(args.targets) and 'required' in tools_spec:
+        tools_spec.append('sifli-uv')
 
     targets: list[str] = []
     # Saving IDFEnv::targets for selected ESP_targets if all tools have been specified
@@ -2677,6 +2681,15 @@ def action_install(args):  # type: ignore
     If not, raises SystemExit.
     """
     tools_spec = parse_tools_arg(args.tools)
+    install_sifli = 'sf32lb57' in parse_targets_arg(args.targets) and bool({'required', 'all'} & set(tools_spec))
+    if install_sifli:
+        installer = os.path.join(g.idf_path, 'components/sifli/install.py')
+        if subprocess.call([sys.executable, installer, '--check', g.idf_tools_path]):
+            raise SystemExit(1)
+        tools_spec.append('sifli-uv')
+        for prerequisite in ('cmake', 'ninja'):
+            if not shutil.which(prerequisite):
+                tools_spec.append(prerequisite)
 
     targets: list[str] = []
     # Saving IDFEnv::targets for selected ESP_targets if all tools have been specified
@@ -2733,8 +2746,13 @@ def action_install(args):  # type: ignore
         tool_obj.download(tool_version)
         tool_obj.install(tool_version)
 
-    if 'sf32lb57' in parse_targets_arg(args.targets) and ('required' in args.tools or 'all' in args.tools):
-        subprocess.run([sys.executable, os.path.join(g.idf_path, 'components/sifli/install.py')], check=True)
+    if install_sifli:
+        uv = tools_info['sifli-uv']
+        uv_version = uv.get_recommended_version()
+        assert uv_version
+        executable = os.path.join(uv.get_path_for_version(uv_version), 'uv.exe' if os.name == 'nt' else 'uv')
+        if subprocess.call([sys.executable, installer, g.idf_tools_path, executable]):
+            raise SystemExit(1)
 
 
 def get_wheels_dir() -> str | None:
