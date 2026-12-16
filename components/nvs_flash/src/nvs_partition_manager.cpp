@@ -8,7 +8,7 @@
 #include "nvs_partition_lookup.hpp"
 #include "nvs_internal.h"
 
-#if !defined(LINUX_TARGET) && !defined(CONFIG_IDF_TARGET_SF32LB57)
+#if !defined(LINUX_TARGET) && !defined(NVS_NO_ENCRYPTION)
 #include "nvs_encrypted_partition.hpp"
 #endif // ! LINUX_TARGET
 
@@ -102,7 +102,7 @@ esp_err_t NVSPartitionManager::init_custom(Partition *partition, uint32_t baseSe
     return err;
 }
 
-#if defined(ESP_PLATFORM) && !defined(CONFIG_IDF_TARGET_SF32LB57)
+#if defined(ESP_PLATFORM) && !defined(NVS_NO_ENCRYPTION)
 esp_err_t NVSPartitionManager::secure_init_partition(const char *part_name, nvs_sec_cfg_t* cfg)
 {
     if (strlen(part_name) > NVS_PART_NAME_MAX_SIZE) {

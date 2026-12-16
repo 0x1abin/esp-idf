@@ -6,7 +6,7 @@
 #pragma once
 
 #include "esp_err.h"
-#ifndef LINUX_TARGET
+#if !defined(LINUX_TARGET) && !defined(NVS_CUSTOM_LOCK)
 #include <sys/lock.h>
 #endif
 
@@ -19,7 +19,7 @@ namespace nvs
         ~Lock();
         static esp_err_t init();
         static void uninit();
-#if !defined(LINUX_TARGET) && !defined(CONFIG_IDF_TARGET_SF32LB57)
+#if !defined(LINUX_TARGET) && !defined(NVS_CUSTOM_LOCK)
     private:
         static _lock_t mSemaphore;
 #endif

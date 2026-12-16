@@ -6,7 +6,7 @@
 #include "nvs_partition_lookup.hpp"     // For partition_lookup namespace
 
 #include "esp_partition.h"          // For esp_partition_t
-#if !defined(LINUX_TARGET) && !defined(CONFIG_IDF_TARGET_SF32LB57)
+#if !defined(LINUX_TARGET) && !defined(NVS_NO_ENCRYPTION)
 #include "nvs_encrypted_partition.hpp"
 #endif // ! LINUX_TARGET
 
@@ -56,7 +56,7 @@ esp_err_t lookup_nvs_partition(const char* label, Partition **p)
 #endif
 }
 
-#if !defined(LINUX_TARGET) && !defined(CONFIG_IDF_TARGET_SF32LB57)
+#if !defined(LINUX_TARGET) && !defined(NVS_NO_ENCRYPTION)
 esp_err_t lookup_nvs_encrypted_partition(const char* label, nvs_sec_cfg_t* cfg, Partition **p)
 {
 #ifndef CONFIG_NVS_BDL_STACK

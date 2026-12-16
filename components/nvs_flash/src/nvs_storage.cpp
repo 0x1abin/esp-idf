@@ -21,11 +21,7 @@
 #endif // !ESP_PLATFORM
 
 #include "esp_log.h"
-#if !CONFIG_IDF_TARGET_SF32LB57
 #include "spi_flash_mmap.h"
-#else
-#include "esp_flash.h"
-#endif
 #define TAG "nvs_storage"
 
 #if defined(SEGGER_H) && defined(GLOBAL_H)
