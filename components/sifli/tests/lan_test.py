@@ -276,6 +276,10 @@ class Samples:
         result['wpa_diagnostics'] = [
             list(map(int, pair)) for pair in re.findall(r'LAN WPA phase (-?\d+) reason (-?\d+)', log)
         ]
+        result['wpa_steps'] = [
+            list(map(int, step))
+            for step in re.findall(r'LAN WPA step (\d+) (\d+) (\d+) (\d+) (-?\d+) (-?\d+) (-?\d+)\r?\n', log)
+        ]
         result['aic_join_status'] = list(map(int, re.findall(r'AIC STA join status (-?\d+)', log)))
         result['join_failures'] = [
             list(map(int, sample))
@@ -435,6 +439,7 @@ def report(path, result, rows):
             ('failed_gets', '失败 GET 数'),
             ('sta_retries', '无线重试'),
             ('wpa_diagnostics', '接入阶段和断线原因（-1 表示无记录）'),
+            ('wpa_steps', '失败接入轨迹（轮号、尝试、序号、相对毫秒、前状态、后状态、断线原因）'),
             ('aic_join_status', 'AIC 接入错误码'),
             ('join_failures', '接入失败（轮号、尝试、事件位）'),
             ('join_received_utc', '主机收到接入失败日志（轮号、尝试、UTC）'),

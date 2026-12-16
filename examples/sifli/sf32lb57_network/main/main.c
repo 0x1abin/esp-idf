@@ -32,6 +32,9 @@ static const char *tag = "epd_test";
 static EventGroupHandle_t events;
 enum { UP = 1, DOWN = 2, WORKER1 = 4, WORKER2 = 8, FAILED = 16, STOPPED = 32 };
 static unsigned stack_free[2];
+#ifdef CONFIG_TEST_NETWORK_LAN
+static wifi_event_sta_connected_t association;
+#endif
 
 // Snapshot after the workers and radio have stopped. This is an SDK lwIP
 // diagnostic, not part of the public IDF socket API.
@@ -53,8 +56,12 @@ static void state(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP)
         xEventGroupSetBits(events, UP);
-    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED)
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
+#ifdef CONFIG_TEST_NETWORK_LAN
+        association = *(const wifi_event_sta_connected_t *)data;
+#endif
         ESP_LOGI(tag, "STA associated");
+    }
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         const wifi_event_sta_disconnected_t *ev = data;
         ESP_LOGI(tag, "STA disconnected (reason %u)", (unsigned)ev->reason);
@@ -261,12 +268,13 @@ static bool cycle(unsigned round, bool https)
     for (unsigned attempt = 1; ; ++attempt) {
         xEventGroupClearBits(events, UP | DOWN);
 #ifdef CONFIG_TEST_NETWORK_LAN
+        association = (wifi_event_sta_connected_t){0};
         lan_watch_join();
 #endif
         ESP_ERROR_CHECK(esp_wifi_connect());
         EventBits_t state = xEventGroupWaitBits(events, UP | DOWN, pdFALSE, pdFALSE, pdMS_TO_TICKS(60000));
 #ifdef CONFIG_TEST_NETWORK_LAN
-        lan_finish_join(state == UP);
+        lan_finish_join(state == UP, round, attempt);
 #endif
         if (state == UP)
             break;
@@ -296,11 +304,17 @@ static bool cycle(unsigned round, bool https)
     ESP_ERROR_CHECK(esp_netif_get_ip_info(esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"), &ip));
     ESP_ERROR_CHECK(ip.ip.addr != 0 ? ESP_OK : ESP_ERR_INVALID_STATE);
 #ifdef CONFIG_TEST_NETWORK_LAN
-    if (cfg.sta.channel) {
-        wifi_ap_record_t ap;
-        ESP_ERROR_CHECK(esp_wifi_sta_get_ap_info(&ap));
-        ESP_ERROR_CHECK(ap.primary == cfg.sta.channel ? ESP_OK : ESP_ERR_INVALID_STATE);
-    }
+    wifi_ap_record_t ap;
+    ESP_ERROR_CHECK(esp_wifi_sta_get_ap_info(&ap));
+    const uint8_t zero[6] = {0};
+    bool valid = ap.primary && (!cfg.sta.channel || ap.primary == cfg.sta.channel) &&
+                 ap.primary == association.channel && ap.authmode == association.authmode &&
+                 ap.authmode != WIFI_AUTH_UNKNOWN && !(ap.bssid[0] & 1) && memcmp(ap.bssid, zero, sizeof zero) &&
+                 !memcmp(ap.bssid, association.bssid, sizeof ap.bssid) &&
+                 association.ssid_len == strlen(CONFIG_TEST_NETWORK_SSID) &&
+                 !memcmp(association.ssid, CONFIG_TEST_NETWORK_SSID, association.ssid_len) &&
+                 !strcmp((char *)ap.ssid, CONFIG_TEST_NETWORK_SSID);
+    ESP_ERROR_CHECK(valid ? ESP_OK : ESP_ERR_INVALID_STATE);
     lan_round = round;
     lan_prepare(round, &ip);
 #else

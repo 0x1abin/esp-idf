@@ -22,33 +22,61 @@
 // Diagnostic hook from the pinned AIC wifi_api.h. The standalone fixture
 // owns this callback only while a join is pending. No AP data is captured.
 extern void aic_wifi_wpa_state_notify_cb_set(void (*notify)(int, int, int));
-static int join_phase, disconnect_reason;
+// Never print from the WPA task. Keep the tail of a failed attempt even
+// if the supplicant scans or tries more than one BSS internally.
+enum { WPA_HISTORY = 16 };
+static struct wpa_step {
+    TickType_t elapsed;
+    int previous, next, reason;
+} history[WPA_HISTORY];
+static portMUX_TYPE history_lock = portMUX_INITIALIZER_UNLOCKED;
+static TickType_t started;
+static unsigned transitions;
+static bool watching;
 
 static void observe_wpa(int previous, int next, int reason)
 {
-    // The vendor only defines the reason on entry into DISCONNECTED.
-    __atomic_store_n(&join_phase, next ? next : previous, __ATOMIC_RELAXED);
-    if (!next)
-        __atomic_store_n(&disconnect_reason, reason, __ATOMIC_RELAXED);
+    portENTER_CRITICAL(&history_lock);
+    if (watching) {
+        // AIC only defines reason on entry into DISCONNECTED.
+        history[transitions++ % WPA_HISTORY] =
+            (struct wpa_step){xTaskGetTickCount() - started, previous, next, next ? -1 : reason};
+    }
+    portEXIT_CRITICAL(&history_lock);
 }
 #endif
 
 void lan_watch_join(void)
 {
 #if CONFIG_SIFLI_WIFI_MODULE_AIC8800D40N
-    __atomic_store_n(&join_phase, -1, __ATOMIC_RELAXED);
-    __atomic_store_n(&disconnect_reason, -1, __ATOMIC_RELAXED);
+    portENTER_CRITICAL(&history_lock);
+    started = xTaskGetTickCount();
+    transitions = 0;
+    watching = true;
+    portEXIT_CRITICAL(&history_lock);
     aic_wifi_wpa_state_notify_cb_set(observe_wpa);
 #endif
 }
 
-void lan_finish_join(bool connected)
+void lan_finish_join(bool connected, unsigned round, unsigned attempt)
 {
 #if CONFIG_SIFLI_WIFI_MODULE_AIC8800D40N
+    portENTER_CRITICAL(&history_lock);
+    watching = false;
+    portEXIT_CRITICAL(&history_lock);
     aic_wifi_wpa_state_notify_cb_set(NULL);
-    if (!connected)
-        printf("LAN WPA phase %d reason %d\n", __atomic_load_n(&join_phase, __ATOMIC_RELAXED),
-               __atomic_load_n(&disconnect_reason, __ATOMIC_RELAXED));
+    if (!connected) {
+        int phase = -1, reason = -1;
+        unsigned first = transitions > WPA_HISTORY ? transitions - WPA_HISTORY : 0;
+        for (unsigned i = first; i < transitions; i++) {
+            const struct wpa_step *step = &history[i % WPA_HISTORY];
+            phase = step->next ? step->next : step->previous;
+            reason = step->reason;
+            printf("LAN WPA step %u %u %u %u %d %d %d\n", round, attempt, i + 1,
+                   (unsigned)pdTICKS_TO_MS(step->elapsed), step->previous, step->next, reason);
+        }
+        printf("LAN WPA phase %d reason %d\n", phase, reason);
+    }
 #endif
 }
 

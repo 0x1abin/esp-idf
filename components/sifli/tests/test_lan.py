@@ -135,6 +135,17 @@ class Measurements(unittest.TestCase):
         self.assertEqual(report['join_received_utc'], [[2, 1, '1970-01-01T00:00:00Z'], [2, 2, '1970-01-01T00:00:00Z']])
         self.assertNotIn('private-network', json.dumps(report))
 
+    def test_failed_join_history_includes_only_complete_numeric_steps(self):
+        sample = lan_test.Samples()
+        with redirect_stdout(StringIO()) as console:
+            sample.observe('private-network LAN WPA step 12 1 4 52')
+            sample.observe('0 5 7 -1\r\nLAN WPA step 12 1 5 7041 7 0 -3\n')
+            sample.observe('LAN WPA step 12 1 6 7042 0 1 private-network\nLAN WPA step 12 2 1 40 1 2 -')
+        report = {}
+        sample.assess(report, 12)
+        self.assertEqual(report['wpa_steps'], [[12, 1, 4, 520, 5, 7, -1], [12, 1, 5, 7041, 7, 0, -3]])
+        self.assertNotIn('private-network', json.dumps(report) + console.getvalue())
+
     def test_connect_attempt_diagnostics(self):
         failed = 'LAN connect /stress/3/1 attempt 1 cause 32769 code 0 flags 0 errno -1\n'
         result = self.evaluate(failed + self.log)
