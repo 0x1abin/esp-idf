@@ -1,3 +1,15 @@
+# Only exclude implicit IDF roots. Explicit and transitive requirements,
+# project-owned components and overrides keep normal IDF precedence.
+function(sifli_implicit_component name origin output)
+    set(optional esp_wifi esp_wifi_remote lwip esp_netif esp_http_client esp_http_server
+                 tcp_transport mbedtls esp-tls fatfs sdmmc esp_driver_sdmmc esp_adc)
+    if(origin STREQUAL "idf_components" AND name IN_LIST optional)
+        set(${output} OFF PARENT_SCOPE)
+    else()
+        set(${output} ON PARENT_SCOPE)
+    endif()
+endfunction()
+
 function(sifli_components output)
     set(root "$ENV{IDF_PATH}/components")
     file(GLOB dirs "${root}/sifli/components/*")
@@ -11,6 +23,11 @@ function(sifli_firmware elf)
     idf_build_get_property(py PYTHON)
     set(base "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
     idf_component_get_property(board sifli_board COMPONENT_DIR)
+    set(board_root "${board}/board")
+    if(NOT IS_DIRECTORY "${board_root}" AND CONFIG_SIFLI_BOARD STREQUAL "sf32lb57-gyd7n6_hcpu")
+        # A descriptor-only project BSP can reuse the package startup files.
+        set(board_root "${base}/components/sifli_board/board")
+    endif()
     set(features core)
     if(TARGET idf::esp_wifi_remote AND CONFIG_SIFLI_WIFI_MODULE_AIC8800D40N)
         list(APPEND features radio)
@@ -31,8 +48,13 @@ function(sifli_firmware elf)
     string(SHA256 key "${board}/${CONFIG_SIFLI_BOARD}/${profile}")
     string(SUBSTRING "${key}" 0 12 key)
     set(dir "${CMAKE_BINARY_DIR}/sifli/${key}")
-    message(STATUS "SiFli board ${CONFIG_SIFLI_BOARD} (${profile}) in ${dir}")
-    set(bridge "${CMAKE_COMMAND}" -E env "SF_BOARD_ROOT=${board}/board"
+    message(STATUS "SiFli: sf32lb57 / arm Cortex-M33 | ${CONFIG_SIFLI_BOARD} | ${profile}")
+    message(STATUS "SiFli BSP: ${board} | SDK board files: ${board_root}")
+    if("radio" IN_LIST features AND NOT EXISTS "${board_root}/${CONFIG_SIFLI_BOARD}/radio.conf")
+        message(WARNING "No radio.conf in the selected BSP. AIC8800D40-N needs SDIO1 and power callbacks. "
+                        "Provide sifli_board via EXTRA_COMPONENT_DIRS. esp_wifi_init() rejects missing wiring.")
+    endif()
+    set(bridge "${CMAKE_COMMAND}" -E env "SF_BOARD_ROOT=${board_root}"
         "SF_BOARD=${CONFIG_SIFLI_BOARD}" "SF_FEATURES=${profile}"
         "${py}" "${base}/bridge.py" "${dir}" "${CMAKE_C_COMPILER}")
     idf_component_get_property(sdk sifli_sdk COMPONENT_LIB)
@@ -47,7 +69,7 @@ function(sifli_firmware elf)
     endif()
     add_custom_target(sifli_platform
         COMMAND ${bridge} platform
-        BYPRODUCTS "${dir}/net.rsp" "${dir}/link.rsp" "${dir}/sdk.rsp" "${dir}/platform.sha256"
+        BYPRODUCTS "${dir}/platform.json" "${dir}/net.rsp" "${dir}/link.rsp" "${dir}/sdk.rsp" "${dir}/platform.sha256"
         VERBATIM)
     if(TARGET idf::esp-tls)
         idf_component_get_property(tls esp-tls COMPONENT_LIB)

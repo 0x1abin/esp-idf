@@ -679,14 +679,9 @@ function(__project_init components_var test_components_var)
         if(EXCLUDE_COMPONENTS AND component_name IN_LIST EXCLUDE_COMPONENTS)
             set(include 0)
         endif()
-        if(IDF_TARGET STREQUAL "sf32lb57" AND NOT COMPONENTS)
-            # These components pull in SDK startup hooks, even with --gc-sections.
-            # Follow explicit dependencies for optional hardware and middleware.
+        if(include AND IDF_TARGET STREQUAL "sf32lb57" AND NOT COMPONENTS)
             __component_get_property(origin ${component_target} COMPONENT_SOURCE)
-            if(origin STREQUAL "idf_components" AND component_name MATCHES
-               "^(esp_wifi|esp_wifi_remote|lwip|esp_netif|esp_http_client|tcp_transport|mbedtls|esp-tls|fatfs|sdmmc|esp_driver_sdmmc|esp_adc)$")
-                set(include 0)
-            endif()
+            sifli_implicit_component("${component_name}" "${origin}" include)
         endif()
         if(include)
             list(APPEND components ${component_name})

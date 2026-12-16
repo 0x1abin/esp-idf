@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Build the SDK in an isolated working directory, then package IDF's ELF."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -87,9 +88,26 @@ def report_size(elf, table):
             print(f'{tag:18} {base:#010x}  {used:8} / {capacity:8} bytes, {capacity - used:8} free')
 
 
+def validate_platform(work, features):
+    """Only accept response files produced by this SDK bridge and configuration."""
+    manifest = json.loads((work / 'platform.json').read_text())
+    if (
+        manifest.get('version') != 1
+        or manifest.get('board') != BOARD
+        or manifest.get('features') != features
+        or not manifest.get('objects')
+        or not Path(manifest['script']).is_file()
+        or manifest['link_digest'] != (work / 'platform.sha256').read_text()
+    ):
+        raise ValueError('Stale SiFli SDK inputs. Run idf.py fullclean build.')
+    for name in ('sdk.rsp', 'net.rsp', 'link.rsp'):
+        if hashlib.sha256((work / name).read_bytes()).hexdigest() != manifest['responses'].get(name):
+            raise ValueError(f'Inconsistent SiFli {name}. Run idf.py fullclean build.')
+
+
 def main():
     work, compiler, mode = sys.argv[1:4]
-    work = Path(work)
+    work = Path(work).resolve()
     out = work / ('build_' + BOARD)
     if (
         not BOARD.endswith('_hcpu')
@@ -153,6 +171,8 @@ def main():
     gcc = Path(compiler).parent
     env = dict(
         os.environ,
+        SF_BOARD=BOARD,
+        SF_FEATURES='-'.join(features),
         SIFLI_SDK=str(SDK),
         SIFLI_SDK_BOARD_SEARCH_PATH=str(BOARDS),
         RTT_EXEC_PATH=str(gcc),
@@ -173,8 +193,12 @@ def main():
     for path, (data, stat) in headers.items():
         if path.exists() and path.read_bytes() == data:
             os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    if mode == 'platform':
+        validate_platform(work, features)
     if mode == 'package':
         images(out)
+        size = (out / 'main.bin').stat().st_size
+        print(f'SiFli HCPU image: {size:,} / {0x3B2000:,} bytes ({0x3B2000 - size:,} free)')
         shutil.copy2(out / 'main.bin', elf.with_suffix('.bin'))
 
 

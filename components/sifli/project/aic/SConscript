@@ -11,16 +11,6 @@ if GetDepend(['AIC_WLAN_AIC8800D40N', 'AIC8800_USE_RT_WLAN']):
                       'lib/include/drv_wifi', 'lib/include/utils/inc', 'platform/fmac')]
     private_defines = ['AIC8800_USE_RT_WLAN', 'CONFIG_AIC8800D80N',
                        'CONFIG_AIC8800D80N_U02C']
-    # --wrap only redirects undefined references. plat_port.c also calls its
-    # own severity function, so route SDK source macros through the same gate.
-    log_override = os.path.join(cwd, 'src', 'wlan_log_override.h').replace('\\', '/')
-    for sdk_group in Projects:
-        if sdk_group['name'] == 'aic8800_rtos':
-            sdk_group['LOCAL_CCFLAGS'] = sdk_group.get('LOCAL_CCFLAGS', '') + \
-                ' -include "' + log_override + '"'
-            break
-    else:
-        raise RuntimeError('AIC log gate requires the aic8800_rtos source group')
     link_flags = ['-Wl,--wrap=aic_wifi_ext_event_register',
                   '-Wl,--wrap=platform_test_module_severity',
                   '-Wl,--wrap=aicwf_net_if_add',
