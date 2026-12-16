@@ -22,6 +22,7 @@ from hardware import ROOT
 from hardware import identify
 from hardware import monitor
 from hardware import prepare_cleanup
+from lan_fixture import FixturePortError
 from lan_fixture import Lab
 
 EXAMPLES = ROOT.parents[1] / 'examples/sifli'
@@ -70,6 +71,10 @@ def interface(name):
     raise ValueError('No private IPv4 on selected interface')
 
 
+class BoardUnavailable(OSError):
+    pass
+
+
 def identity(args):
     from serial.tools.list_ports import comports
 
@@ -77,7 +82,7 @@ def identity(args):
         p.device == args.port and (p.vid, p.pid, p.serial_number) == (0x1A86, 0x55D3, args.serial_number)
         for p in comports()
     ):
-        raise OSError('CH343 identity mismatch')
+        raise BoardUnavailable('CH343 identity mismatch')
 
 
 def credentials():
@@ -300,8 +305,14 @@ def run(args, directory, result):
         result.update(status='UNAVAILABLE' if phase == 'preflight' else 'FAIL', reason=f'{phase}: {type(exc).__name__}')
         if isinstance(exc, OSError):
             result['errno'] = exc.errno
+            if isinstance(exc, FixturePortError):
+                result['reason'] = f'{exc.service} port {exc.port} unavailable'
+            elif isinstance(exc, BoardUnavailable):
+                result['reason'] = 'CH343 identity mismatch'
         if phase == 'preflight':
-            print(str(exc), file=sys.stderr)
+            print(
+                str(exc) if isinstance(exc, (BoardUnavailable, FixturePortError)) else result['reason'], file=sys.stderr
+            )
         elif phase == 'cleanup':
             print('Restore failed. Reconnect the same board and rerun with a new report directory.', file=sys.stderr)
     return rows

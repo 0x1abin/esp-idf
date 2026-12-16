@@ -60,6 +60,7 @@ class ProtocolTests(unittest.TestCase):
             with self.assertRaises(OSError) as error, Lab(ipaddress.ip_interface('192.0.2.1/24'), Path(tmp)):
                 self.fail('A port conflict must cancel startup')
             self.assertEqual(error.exception.errno, errno.EADDRINUSE)
+            self.assertIn('https port 18443', str(error.exception))
             listener.shutdown.assert_called_once()
             listener.server_close.assert_called_once()
 

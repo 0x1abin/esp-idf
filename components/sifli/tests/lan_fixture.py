@@ -280,6 +280,13 @@ class UDP(Server, socketserver.UDPServer):
     allow_reuse_address = False
 
 
+class FixturePortError(OSError):
+    def __init__(self, kind, port, cause):
+        self.service = kind
+        self.port = port
+        super().__init__(cause.errno, f'Cannot bind {kind} port {port}: {cause.strerror or type(cause).__name__}')
+
+
 class Lab(ExitStack):
     def __init__(
         self, interface, directory, rounds=100, domain='sf32lb57.test', http=18080, https=18443, dns=53, sntp=123
@@ -310,13 +317,15 @@ class Lab(ExitStack):
                 server, handler = (
                     (UDP, Datagram) if kind in ('dns', 'sntp', 'udp') else (TCP, Echo if kind == 'tcp' else Request)
                 )
-                try:
-                    listener = server((self.address, port), handler)
-                except PermissionError:
-                    if (kind, port) not in (('dns', 53), ('sntp', 123)):
-                        raise
-                    port = self.ports[kind] = 15000 + port
-                    listener = server((self.address, port), handler)
+                while True:
+                    try:
+                        listener = server((self.address, port), handler)
+                        break
+                    except OSError as exc:
+                        if isinstance(exc, PermissionError) and (kind, port) in (('dns', 53), ('sntp', 123)):
+                            port = self.ports[kind] = 15000 + port
+                            continue
+                        raise FixturePortError(kind, port, exc) from exc
                 listener.lab = self
                 listener.kind = kind
                 stack.callback(listener.server_close)
@@ -327,7 +336,10 @@ class Lab(ExitStack):
             # Darwin drops SYN packets to a bound but non-listening socket.
             # Check availability, then release it so the kernel sends RST.
             with socket.socket() as reserve:
-                reserve.bind((self.address, 19003))
+                try:
+                    reserve.bind((self.address, 19003))
+                except OSError as exc:
+                    raise FixturePortError('TCP refusal test', 19003, exc) from exc
             self.enter_context(stack.pop_all())
         return self
 
