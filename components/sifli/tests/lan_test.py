@@ -196,6 +196,7 @@ class Samples:
             msg = re.search(
                 r'(?:LAN (?:scan|echo|DNS|WebSocket|errors|hostname|expired|HTTP \d+|clock|refusal) '
                 r'(?:PASS|rejected|delta -?\d+ ms)'
+                r'|LAN cleanup \d+ before \d+ tasks \d+ after \d+ tasks \d+ wait \d+'
                 r'|LAN refusal rc -?\d+ errno \d+ ms \d+|LAN DHCP \d+|LAN FAIL line \d+'
                 r'|(?:lan|main)\.c:\d+ [a-z_]+:|Resources [\d ]+min \d+ largest \d+ stacks [\d ]+sockets \d+/\d+'
                 r'|netdiag timeout fd=\d+ syn_sent=\d+ state=\d+ rtx=\d+ unacked=\d+ unsent=\d+ rto=\d+ active=\d+)',
@@ -221,6 +222,12 @@ class Samples:
             missing.append('clock')
         else:
             result['clock_delta_ms'] = clocks[0]
+        result['cleanup_samples'] = [
+            list(map(int, sample))
+            for sample in re.findall(
+                r'LAN cleanup (\d+) before (\d+) tasks (\d+) after (\d+) tasks (\d+) wait (\d+)', log
+            )
+        ]
         jobs = {}
         for r, w, n, rc in re.findall(r'LAN GET (\d+) (\d+) attempts (\d+) result (-?\d+)', log):
             key = (int(r), int(w))
@@ -371,6 +378,7 @@ def report(path, result, rows):
             ('tcp_retries', 'TCP 重试'),
             ('failed_gets', '失败 GET 数'),
             ('sta_retries', '无线重试'),
+            ('cleanup_samples', '延后回收采样（轮号、前后 SRAM 和任务数、等待毫秒）'),
             ('minimum_sram', '最低 SRAM 字节'),
             ('minimum_largest_block', '回收后最大连续块的最小值 (B)'),
             ('minimum_stack_free', '主任务与工作任务栈余量'),

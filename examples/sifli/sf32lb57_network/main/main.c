@@ -358,6 +358,24 @@ void app_main(void)
         }
         vTaskDelay(pdMS_TO_TICKS(1500));
         size_t now = esp_get_free_heap_size(), ps = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+#ifdef CONFIG_TEST_NETWORK_LAN
+        // The workers signal completion before vTaskDelete(). RT-Thread's idle
+        // thread reclaims the stack later. Keep the initial observation and
+        // limit the additional cleanup window without moving the baseline.
+        if (round > 1 && (now + 4096 < base || ps + 4096 < ext)) {
+            unsigned threads = uxTaskGetNumberOfTasks();
+            unsigned initial = now;
+            unsigned waited = 0;
+            do {
+                vTaskDelay(pdMS_TO_TICKS(100));
+                waited += 100;
+                now = esp_get_free_heap_size();
+                ps = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+            } while ((now + 4096 < base || ps + 4096 < ext) && waited < 5000);
+            ESP_LOGI(tag, "LAN cleanup %u before %u tasks %u after %u tasks %u wait %u", round, initial,
+                     threads, (unsigned)now, (unsigned)uxTaskGetNumberOfTasks(), waited);
+        }
+#endif
         ESP_LOGI(tag, "Cycle %u free SRAM %u PSRAM %u", round, (unsigned)now, (unsigned)ps);
         unsigned active = sockets_in_use(), main_free = uxTaskGetStackHighWaterMark(NULL);
         ESP_LOGI(tag, "Resources %u min %u largest %u stacks %u %u %u sockets %u/%u", round,
