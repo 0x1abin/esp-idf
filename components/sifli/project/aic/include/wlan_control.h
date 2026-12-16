@@ -34,6 +34,9 @@ extern "C" {
 #define WLAN_CTRL_SET_STA_BAND 0x5747 /* wlan_band_t input. */
 
 rt_err_t wlan_adapter_set_sta_band(wlan_band_t band);
+/* Read the negotiated WPA status during the synchronous STA connect callback.
+ * Returns the operating channel or a negative RT error. */
+int wlan_sta_status(char *response, int capacity);
 /* Safe DEEP handoff with no service worker available to close the radio. */
 bool wlan_radio_power_off_confirmed(void);
 #define WLAN_CTRL_P2P_FIRST    0x5750

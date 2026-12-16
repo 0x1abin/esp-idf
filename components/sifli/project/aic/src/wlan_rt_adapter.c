@@ -28,6 +28,8 @@ extern int aic_wifi_get_mode(void);
 extern int wlan_connected;
 struct mac_addr;
 extern int fhost_wpa_disassociate_sta(int vif_index, struct mac_addr *address);
+extern int fhost_wpa_execute_cmd(int vif_index, char *response, int *length,
+                                 int timeout_ms, const char *format, ...);
 /* fhost_api.h interfaces exported by D40-N; the control link stays opaque. */
 struct fhost_cntrl_link;
 extern struct fhost_cntrl_link *fhost_cntrl_cfgrwnx_link_open(void);
@@ -713,6 +715,21 @@ static int adapter_channel(struct rt_wlan_device *wlan)
         return -RT_EIO;
     ap = aic_wifi_get_sta_connected_ap_info();
     return ap ? aic_wifi_phy_freq_to_channel(ap->band, ap->freq) : -RT_EIO;
+}
+
+int wlan_sta_status(char *response, int capacity)
+{
+    struct aic_netif_info sta;
+    if (!response || capacity < 2 || aic_netif_get_info(AIC_IF_ROLE_STA, &sta) || sta.vif_idx < 0)
+        return -RT_EINVAL;
+    /* The pinned D40-N library populates frequency but can leave BSSID and
+     * AKM empty in aic_wifi_get_sta_connected_ap_info() on SSID-only joins. */
+    int length = capacity - 1;
+    if (fhost_wpa_execute_cmd(sta.vif_idx, response, &length, 300, "STATUS") ||
+        length <= 0 || length >= capacity - 1)
+        return -RT_EIO;
+    response[length] = '\0';
+    return adapter_channel(adapters[0].wlan);
 }
 
 static rt_err_t adapter_set_channel(struct rt_wlan_device *wlan, int channel)

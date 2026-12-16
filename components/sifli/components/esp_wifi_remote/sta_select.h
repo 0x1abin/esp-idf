@@ -5,6 +5,15 @@
 #include <string.h>
 #include "esp_wifi_types.h"
 
+// Like the EPD service's connect-by-SSID command, let the AIC supplicant
+// choose the BSS. Explicit selection criteria still require a scan.
+static inline bool sta_join_by_ssid(const wifi_sta_config_t *cfg)
+{
+    return cfg->scan_method == WIFI_FAST_SCAN && cfg->sort_method == WIFI_CONNECT_AP_BY_SIGNAL &&
+           !cfg->bssid_set && !cfg->channel && !cfg->threshold.rssi && cfg->threshold.authmode == WIFI_AUTH_OPEN &&
+           !memchr(cfg->password, 0, 8);
+}
+
 /* Only the caller decides whether to retry. Keep the two most recent
  * failed BSSIDs in RAM so a fresh scan need not pick the same AP again. */
 struct sta_retry {

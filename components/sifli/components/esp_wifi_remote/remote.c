@@ -9,14 +9,16 @@ ESP_EVENT_DEFINE_BASE(WIFI_EVENT);
 #include <wlan_mgnt.h>
 #include "wlan_control.h"
 #include "sta_select.h"
+#include "sta_status.h"
 extern struct netif *sf_sta_netif(void);
 extern void sf_netif_update(struct netif *, bool);
 static rt_device_t radio;
 static wifi_config_t config;
+static wifi_ap_record_t associated;
 static struct sta_retry retry;
 static rt_tick_t failed_at;
 static wifi_mode_t mode;
-static bool active, claimed, linked, joining;
+static bool active, claimed, linked, joining, scan_done;
 static unsigned busy;
 static wifi_ap_record_t *list;
 static uint16_t count;
@@ -59,14 +61,29 @@ static void change(int event, struct rt_wlan_buff *buf, void *unused)
 {
     if (!active)
         return;
-    if (event == RT_WLAN_EVT_STA_CONNECTED) {
+    if (event == RT_WLAN_EVT_SCAN_DONE) {
+        __atomic_store_n(&scan_done, true, __ATOMIC_RELEASE);
+    } else if (event == RT_WLAN_EVT_STA_CONNECTED) {
         struct rt_wlan_info raw;
         if (rt_wlan_get_info(&raw))
             return;
+        wifi_ap_record_t ap;
+        record(&ap, &raw);
+        if (raw.security == SECURITY_UNKNOWN) {
+            // RT-WLAN caches the input of connect_adv. An SSID-only request
+            // contains neither the actual BSSID nor the negotiated security.
+            char status[512];
+            int channel = wlan_sta_status(status, sizeof status);
+            if (!sta_parse_status(status, channel, &ap) || !rt_wlan_is_connected()) {
+                ESP_LOGW("wifi", "Could not verify STA association");
+                return;
+            }
+        }
         wifi_event_sta_connected_t ev = {
-            .channel = raw.channel, .authmode = auth(raw.security), .ssid_len = raw.ssid.len > 32 ? 32 : raw.ssid.len};
-        memcpy(ev.ssid, raw.ssid.val, ev.ssid_len);
-        memcpy(ev.bssid, raw.bssid, 6);
+            .channel = ap.primary, .authmode = ap.authmode, .ssid_len = raw.ssid.len > 32 ? 32 : raw.ssid.len};
+        memcpy(ev.ssid, ap.ssid, ev.ssid_len);
+        memcpy(ev.bssid, ap.bssid, sizeof ev.bssid);
+        associated = ap;
         linked = true;
         esp_event_post(WIFI_EVENT, WIFI_EVENT_STA_CONNECTED, &ev, sizeof ev, 0);
         sf_netif_update(sf_sta_netif(), rt_wlan_is_ready());
@@ -81,7 +98,8 @@ static void change(int event, struct rt_wlan_buff *buf, void *unused)
             lost(WIFI_REASON_ASSOC_LEAVE);
     }
 }
-static const int events[] = {RT_WLAN_EVT_STA_CONNECTED, RT_WLAN_EVT_READY, RT_WLAN_EVT_STA_DISCONNECTED};
+static const int events[] = {
+    RT_WLAN_EVT_STA_CONNECTED, RT_WLAN_EVT_READY, RT_WLAN_EVT_STA_DISCONNECTED, RT_WLAN_EVT_SCAN_DONE};
 esp_err_t esp_wifi_remote_init(const wifi_init_config_t *cfg)
 {
     if (!cfg || cfg->magic != 0x1f2f3f4f)
@@ -238,10 +256,23 @@ esp_err_t esp_wifi_remote_stop(void)
     esp_wifi_remote_clear_ap_list();
     return esp_event_post(WIFI_EVENT, WIFI_EVENT_STA_STOP, NULL, 0, 100);
 }
+static struct rt_wlan_scan_result *fresh_scan(struct rt_wlan_info *filter)
+{
+    // RT-WLAN can return its cache on a completion allocation failure or
+    // timeout. Require a fresh SCAN_DONE, as in the EPD WLAN service.
+    rt_wlan_scan_result_clean();
+    __atomic_store_n(&scan_done, false, __ATOMIC_RELEASE);
+    struct rt_wlan_scan_result *r = rt_wlan_scan_with_info(filter);
+    if (!r || !__atomic_load_n(&scan_done, __ATOMIC_ACQUIRE)) {
+        rt_wlan_scan_result_clean();
+        return NULL;
+    }
+    return r;
+}
 static esp_err_t scan(const wifi_scan_config_t *cfg)
 {
     esp_wifi_remote_clear_ap_list();
-    struct rt_wlan_scan_result *r = rt_wlan_scan_sync();
+    struct rt_wlan_scan_result *r = fresh_scan(NULL);
     if (!r)
         return ESP_FAIL;
     esp_err_t result = ESP_OK;
@@ -261,46 +292,60 @@ static esp_err_t scan(const wifi_scan_config_t *cfg)
     rt_wlan_scan_result_clean();
     return result;
 }
+static esp_err_t select_ap(struct rt_wlan_info *selected)
+{
+    struct rt_wlan_info filter = {.channel = -1};
+    filter.ssid.len = strnlen((char *)config.sta.ssid, sizeof config.sta.ssid);
+    memcpy(filter.ssid.val, config.sta.ssid, filter.ssid.len);
+    if (sta_join_by_ssid(&config.sta)) {
+        selected->ssid = filter.ssid;
+        selected->security = SECURITY_UNKNOWN;
+        return ESP_OK;
+    }
+
+    if (retry.count && (rt_tick_t)(rt_tick_get() - failed_at) >= 60 * RT_TICK_PER_SECOND)
+        retry = (struct sta_retry){0};
+    struct rt_wlan_scan_result *r = fresh_scan(&filter);
+    if (!r)
+        return ESP_FAIL;
+    int best = -1;
+    for (int i = 0; i < r->num; i++) {
+        struct rt_wlan_info *ap = &r->info[i];
+        if (ap->ssid.len != filter.ssid.len || memcmp(ap->ssid.val, filter.ssid.val, ap->ssid.len))
+            continue;
+        int rank = sta_preference(&config.sta, &retry, ap->bssid, ap->channel, ap->rssi, auth(ap->security));
+        if (rank >= 0 && (rank > best || (rank == best && ap->rssi > selected->rssi))) {
+            best = rank;
+            *selected = *ap;
+        }
+    }
+    rt_wlan_scan_result_clean();
+    return best >= 0 ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+
 static void work(void *arg)
 {
     bool join = arg != NULL;
     esp_err_t result = ESP_FAIL;
     if (join) {
-        // Ask for this SSID from the first join. The adapter can reuse
-        // the existing STA interface for a directed scan after a failure.
-        if (retry.count && (rt_tick_t)(rt_tick_get() - failed_at) >= 60 * RT_TICK_PER_SECOND)
-            retry = (struct sta_retry){0};
-        struct rt_wlan_info filter = {0};
-        filter.ssid.len = strnlen((char *)config.sta.ssid, sizeof(config.sta.ssid));
-        memcpy(filter.ssid.val, config.sta.ssid, filter.ssid.len);
-        struct rt_wlan_scan_result *r = rt_wlan_scan_with_info(&filter);
         struct rt_wlan_info selected = {0};
-        int best = -1;
-        if (r)
-            for (int i = 0; i < r->num; i++) {
-                struct rt_wlan_info *ap = &r->info[i];
-                if (ap->ssid.len != filter.ssid.len || memcmp(ap->ssid.val, filter.ssid.val, ap->ssid.len))
-                    continue;
-                int rank = sta_preference(&config.sta, &retry, ap->bssid, ap->channel, ap->rssi, auth(ap->security));
-                if (rank >= 0 && (rank > best || (rank == best && ap->rssi > selected.rssi))) {
-                    best = rank;
-                    selected = *ap;
-                }
-            }
-        rt_wlan_scan_result_clean();
-        bool found = best >= 0;
+        esp_err_t selection = select_ap(&selected);
         char pass[65] = {0};
         memcpy(pass, config.sta.password, 64);
         joining = true;
-        if (found && rt_wlan_connect_adv(&selected, pass[0] ? pass : NULL) == RT_EOK)
-            result = ESP_OK;
+        if (selection == ESP_OK && rt_wlan_connect_adv(&selected, pass[0] ? pass : NULL) == RT_EOK) {
+            if (linked)
+                result = ESP_OK;
+            else if (rt_wlan_is_connected())
+                rt_wlan_disconnect();
+        }
         rt_enter_critical();
         joining = false;
         if (!linked)
             result = ESP_FAIL;
         if (result == ESP_OK)
             retry = (struct sta_retry){0};
-        else if (found) {
+        else if (selection == ESP_OK && selected.security != SECURITY_UNKNOWN) {
             sta_failed(&retry, selected.bssid, auth(selected.security));
             failed_at = rt_tick_get();
         }
@@ -309,7 +354,7 @@ static void work(void *arg)
         // The AIC synchronous join code also covers timeouts and mode errors.
         // An authentication failure cannot be inferred from it.
         if (result)
-            lost(found ? WIFI_REASON_CONNECTION_FAIL : WIFI_REASON_NO_AP_FOUND);
+            lost(selection == ESP_ERR_NOT_FOUND ? WIFI_REASON_NO_AP_FOUND : WIFI_REASON_CONNECTION_FAIL);
     } else {
         result = scan(NULL);
         wifi_event_sta_scan_done_t done = {.number = count, .status = result != ESP_OK};
@@ -392,12 +437,11 @@ esp_err_t esp_wifi_remote_sta_get_rssi(int *rssi)
 }
 esp_err_t esp_wifi_remote_sta_get_ap_info(wifi_ap_record_t *ap)
 {
-    struct rt_wlan_info raw;
     if (!ap)
         return ESP_ERR_INVALID_ARG;
-    if (!linked || rt_wlan_get_info(&raw))
+    if (!linked)
         return ESP_ERR_WIFI_NOT_CONNECT;
-    record(ap, &raw);
+    *ap = associated;
     ap->rssi = rt_wlan_get_rssi();
     return ESP_OK;
 }
