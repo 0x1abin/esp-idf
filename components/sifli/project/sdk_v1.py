@@ -122,7 +122,15 @@ def export_platform(env, out, objs, archives):
                 )
             )
         ]
+        # IDF v2 discovers Kconfigs before resolving the link graph. Only the
+        # SDK profile knows the actual socket capacity and loopback support.
+        if building.GetDepend('RT_USING_LWIP'):
+            sockets = int(building.GetDepend('RT_MEMP_NUM_NETCONN'))
+            if sockets <= 0:
+                raise RuntimeError('Missing SDK lwIP netconn capacity')
+            net.append(f'-DCONFIG_LWIP_MAX_SOCKETS={sockets}')
         if building.GetDepend('RT_LWIP_NETIF_LOOPBACK'):
+            net.append('-DCONFIG_LWIP_NETIF_LOOPBACK=1')
             net.insert(0, '-isystem"' + Path('lwip_loopback').resolve().as_posix() + '"')
         save('net.rsp', '\n'.join(net))
         args = [

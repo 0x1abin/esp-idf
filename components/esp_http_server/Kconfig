@@ -1,8 +1,5 @@
 menu "HTTP Server"
 
-    config SIFLI_HTTPD
-        bool
-        default y if IDF_TARGET_SF32LB57
 
     config HTTPD_MAX_REQ_HDR_LEN
         int "HTTP Request Header Length limit"
