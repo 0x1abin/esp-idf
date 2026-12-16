@@ -1,13 +1,17 @@
 # Only exclude implicit IDF roots. Explicit and transitive requirements,
 # project-owned components and overrides keep normal IDF precedence.
-function(sifli_implicit_component name origin output)
+function(sifli_filter_implicit_components list_var)
     set(optional esp_wifi esp_wifi_remote lwip esp_netif esp_http_client esp_http_server
                  tcp_transport mbedtls esp-tls fatfs sdmmc esp_driver_sdmmc esp_adc)
-    if(origin STREQUAL "idf_components" AND name IN_LIST optional)
-        set(${output} OFF PARENT_SCOPE)
-    else()
-        set(${output} ON PARENT_SCOPE)
-    endif()
+    foreach(name IN LISTS optional)
+        if(name IN_LIST ${list_var})
+            idf_component_get_property(origin "${name}" COMPONENT_SOURCE)
+            if(origin STREQUAL "idf_components")
+                list(REMOVE_ITEM ${list_var} "${name}")
+            endif()
+        endif()
+    endforeach()
+    set(${list_var} "${${list_var}}" PARENT_SCOPE)
 endfunction()
 
 function(sifli_components output)
@@ -16,7 +20,12 @@ function(sifli_components output)
     list(APPEND dirs "${root}/esp_event" "${root}/esp_ringbuf"
         "${root}/esp-tls" "${root}/esp_http_client" "${root}/esp_http_server"
         "${root}/http_parser" "${root}/tcp_transport")
+    idf_build_set_property(__SIFLI_COMPONENT_DIRS "${dirs}")
     set(${output} "${dirs}" PARENT_SCOPE)
+endfunction()
+
+function(sifli_common_components output)
+    set(${output} freertos esp_common esp_system log heap esp_hw_support soc PARENT_SCOPE)
 endfunction()
 
 function(sifli_firmware elf)
@@ -76,7 +85,7 @@ function(sifli_firmware elf)
         target_compile_options(${tls} PRIVATE -Wno-type-limits)
     endif()
     add_dependencies(${elf} sifli_platform)
-    sifli_components(adapters)
+    idf_build_get_property(adapters __SIFLI_COMPONENT_DIRS)
     foreach(path IN LISTS adapters)
         get_filename_component(name "${path}" NAME)
         if(TARGET idf::${name})
@@ -89,6 +98,10 @@ function(sifli_firmware elf)
     add_custom_target(app ALL
         COMMAND ${bridge} package "$<TARGET_FILE:${elf}>"
         DEPENDS ${elf} VERBATIM)
+    if(IDF_BUILD_V2)
+        get_target_property(name ${elf} OUTPUT_NAME)
+        set_target_properties(app PROPERTIES EXECUTABLE_TARGET "${elf}" BINARY_PATH "${CMAKE_BINARY_DIR}/${name}.bin")
+    endif()
     add_custom_target(sifli_flash COMMAND ${bridge} flash DEPENDS app USES_TERMINAL VERBATIM)
     if(NOT TARGET flash)
         add_custom_target(flash)

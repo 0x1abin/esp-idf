@@ -163,16 +163,13 @@ def action_extensions(base_actions: dict, project_path: str) -> dict:
         Run esp_idf_monitor to watch build output
         """
         project_built = os.path.exists(os.path.join(args.build_dir, 'project_description.json'))
-        target_selected = project_built or get_selected_target(args)
+        project_desc = _get_project_desc(ctx, args) if project_built else None
+        target_selected = project_desc['target'] if project_desc else get_selected_target(args)
+        no_reset = no_reset or target_selected == 'sf32lb57'
 
-        if get_selected_target(args) == 'sf32lb57':
-            if not args.port:
-                raise FatalError('Specify the SiFli UART with -p PORT')
-            no_reset = True
-            monitor_baud = monitor_baud or os.environ.get('IDF_MONITOR_BAUD', '1000000')
         detected_target = None
 
-        if not project_built:
+        if project_desc is None:
             if no_reset and args.port is None:
                 raise FatalError(
                     '--no-reset is only supported when used with a port. '
@@ -183,7 +180,7 @@ def action_extensions(base_actions: dict, project_path: str) -> dict:
                 args.port = esp.serial_port
                 detected_target = str(esp.CHIP_NAME.lower().replace('-', ''))
             else:
-                detected_target = get_selected_target(args)
+                detected_target = target_selected
             idf_monitor = os.path.join(os.environ['IDF_PATH'], 'tools/idf_monitor.py')
             monitor_args = [PYTHON, idf_monitor]
             monitor_args += ['-p', args.port or get_default_serial_port(detected_target)]
@@ -202,7 +199,6 @@ def action_extensions(base_actions: dict, project_path: str) -> dict:
             )
             return
 
-        project_desc = _get_project_desc(ctx, args)
         elf_file = os.path.join(args.build_dir, project_desc['app_elf'])
 
         idf_monitor = os.path.join(os.environ['IDF_PATH'], 'tools/idf_monitor.py')
@@ -248,10 +244,11 @@ def action_extensions(base_actions: dict, project_path: str) -> dict:
         if target_arch_riscv:
             monitor_args += ['--decode-panic', 'backtrace']
 
-        elf_list = [str(elf) for elf in Path(args.build_dir).rglob('*.elf')]
         if project_desc['target'] == 'sf32lb57':
             # The SDK staging area includes stripped and duplicate application ELFs.
             elf_list = [elf_file] if os.path.isfile(elf_file) else []
+        else:
+            elf_list = [str(elf) for elf in Path(args.build_dir).rglob('*.elf')]
         if elf_list:
             if elf_file and elf_file in elf_list:
                 # prepend the main app elf file to the list; make sure it is the first one

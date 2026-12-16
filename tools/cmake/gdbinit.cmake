@@ -2,6 +2,9 @@
 # Prepares gdbinit files to pass into the debugger.
 
 function(__generate_gdbinit)
+    if(CONFIG_IDF_TARGET_SF32LB57)
+        return() # The SiFli port does not use OpenOCD-ESP or the FreeRTOS GDB extensions.
+    endif()
     # Define static gdbinit commands
     if(CONFIG_IDF_TARGET_LINUX)
         set(gdbinit_connect

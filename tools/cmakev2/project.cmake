@@ -860,6 +860,9 @@ function(__project_default)
         endif()
 
         idf_build_generate_flasher_args()
+    elseif(CONFIG_IDF_TARGET_SF32LB57)
+        sifli_firmware(${executable})
+        idf_build_generate_metadata(BINARY app HINTS_OUTPUT_FILE "${BUILD_DIR}/hints.yml")
     else()
         idf_build_generate_metadata(EXECUTABLE "${executable}"
                                     HINTS_OUTPUT_FILE "${BUILD_DIR}/hints.yml")
@@ -876,21 +879,17 @@ function(__project_default)
     idf_create_config_report("${executable}"
                              TARGET config-report)
 
-    if(CONFIG_IDF_TARGET_SF32LB57)
-        include("$ENV{IDF_PATH}/components/sifli/platform.cmake")
-        sifli_firmware(${executable})
-        idf_build_generate_depgraph("${executable}")
-        return()
-    endif()
-    idf_create_uf2("${executable}"
-                   TARGET uf2)
-    idf_create_uf2("${executable}"
-                   TARGET uf2-app
-                   APP_ONLY)
+    if(NOT CONFIG_IDF_TARGET_SF32LB57)
+        idf_create_uf2("${executable}"
+                       TARGET uf2)
+        idf_create_uf2("${executable}"
+                       TARGET uf2-app
+                       APP_ONLY)
 
-    if(TARGET "${executable}_mapfile")
-        idf_create_size_report("${executable}_mapfile"
-                               TARGET size)
+        if(TARGET "${executable}_mapfile")
+            idf_create_size_report("${executable}_mapfile"
+                                   TARGET size)
+        endif()
     endif()
 
     idf_build_generate_depgraph("${executable}")

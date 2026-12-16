@@ -462,11 +462,12 @@ function(__init_components)
                 " Must be one of: ${valid_sources}")
     endif()
 
-    __get_component_paths(PATHS "${idf_path}/components"
-                          OUTPUT idf_components)
     if(IDF_TARGET STREQUAL "sf32lb57")
         include("${idf_path}/components/sifli/platform.cmake")
         sifli_components(idf_components)
+    else()
+        __get_component_paths(PATHS "${idf_path}/components"
+                              OUTPUT idf_components)
     endif()
     if(COMPONENT_DIRS)
         # The user explicitly stated the locations to search for components.
