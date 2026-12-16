@@ -48,9 +48,10 @@ menu "Example Connection Configuration"
                 Set the Maximum retry to avoid station reconnecting to the AP unlimited,
                 in case the AP is really inexistent.
                 Set to -1 for infinite retries.
+    endif
 
+    if EXAMPLE_CONNECT_WIFI && !IDF_TARGET_SF32LB57
         choice EXAMPLE_WIFI_SCAN_METHOD
-            depends on !IDF_TARGET_SF32LB57
             prompt "WiFi Scan Method"
             default EXAMPLE_WIFI_SCAN_METHOD_ALL_CHANNEL
             help
@@ -103,7 +104,6 @@ menu "Example Connection Configuration"
         endmenu
 
         choice EXAMPLE_WIFI_CONNECT_AP_SORT_METHOD
-            depends on !IDF_TARGET_SF32LB57
             prompt "WiFi Connect AP Sort Method"
             default EXAMPLE_WIFI_CONNECT_AP_BY_SIGNAL
             help
@@ -200,7 +200,7 @@ menu "Example Connection Configuration"
 
     config EXAMPLE_CONNECT_THREAD
         bool "Connect using Thread interface"
-        depends on !IDF_TARGET_LINUX && !IDF_TARGET_SF32LB57 && OPENTHREAD_ENABLED
+        depends on !IDF_TARGET_LINUX && OPENTHREAD_ENABLED
         default y if SOC_IEEE802154_SUPPORTED
         select EXAMPLE_CONNECT_IPV6
         help

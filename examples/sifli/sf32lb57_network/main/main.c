@@ -238,6 +238,9 @@ static bool cycle(unsigned round, bool https)
     bool passed = true;
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     wifi_config_t cfg = {.sta = {.ssid = CONFIG_TEST_NETWORK_SSID, .password = CONFIG_TEST_NETWORK_PASSWORD}};
+#ifdef CONFIG_TEST_NETWORK_LAN
+    cfg.sta.channel = CONFIG_TEST_LAN_CHANNEL;
+#endif
     xEventGroupClearBits(events, 0x3f);
     ESP_ERROR_CHECK(esp_wifi_init(&init));
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
@@ -293,6 +296,11 @@ static bool cycle(unsigned round, bool https)
     ESP_ERROR_CHECK(esp_netif_get_ip_info(esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"), &ip));
     ESP_ERROR_CHECK(ip.ip.addr != 0 ? ESP_OK : ESP_ERR_INVALID_STATE);
 #ifdef CONFIG_TEST_NETWORK_LAN
+    if (cfg.sta.channel) {
+        wifi_ap_record_t ap;
+        ESP_ERROR_CHECK(esp_wifi_sta_get_ap_info(&ap));
+        ESP_ERROR_CHECK(ap.primary == cfg.sta.channel ? ESP_OK : ESP_ERR_INVALID_STATE);
+    }
     lan_round = round;
     lan_prepare(round, &ip);
 #else

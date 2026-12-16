@@ -133,6 +133,7 @@ def verify_lan_build(config, settings, binary):
         'TEST_NETWORK_LAN',
         'TEST_NETWORK_TF',
         'TEST_NETWORK_ROUNDS',
+        'TEST_LAN_CHANNEL',
         'TEST_LAN_IP',
         'TEST_LAN_DOMAIN',
         'TEST_LAN_DNS_PORT',
@@ -303,13 +304,14 @@ class Samples:
         return rows
 
 
-def settings(lab, directory, rounds, ssid, password):
+def settings(lab, directory, rounds, ssid, password, channel=0):
     return dict(
         TEST_NETWORK_LAN=True,
         TEST_NETWORK_TF=True,
         TEST_NETWORK_ROUNDS=rounds,
         TEST_NETWORK_SSID=ssid,
         TEST_NETWORK_PASSWORD=password,
+        TEST_LAN_CHANNEL=channel,
         TEST_LAN_IP=lab.address,
         TEST_LAN_DOMAIN=lab.domain,
         TEST_LAN_CA=str(directory / 'lan_root.pem'),
@@ -348,7 +350,8 @@ def run(args, directory, result):
             print('LAN ports', lab.ports, flush=True)
             phase = 'build'
             clean, _ = build(directory, 'sf32lb57_epd', {})
-            work, cfg = build(directory, 'sf32lb57_network', settings(lab, directory, args.rounds, ssid, password))
+            config = settings(lab, directory, args.rounds, ssid, password, args.channel)
+            work, cfg = build(directory, 'sf32lb57_network', config)
             dest = directory / 'cleanup'
             result['scrub_bytes'] = prepare_cleanup(clean, [work], dest)
             phase = 'flash'
@@ -412,6 +415,7 @@ def report(path, result, rows):
         for k, label in [
             ('reason', '原因'),
             ('cleanup', '清理及 BSP 自检'),
+            ('channel', '指定信道（0 为自动选择）'),
             ('duration_seconds', '串口监测时长 (s)'),
             ('wall_seconds', '实际经过时间 (s)'),
             ('clock_delta_ms', '时钟偏差 ms'),
@@ -455,6 +459,7 @@ def main():
     parser.add_argument('--port', required=True)
     parser.add_argument('--serial-number', required=True)
     parser.add_argument('--interface')
+    parser.add_argument('--channel', type=int, default=0, help='Limit joins to this AP channel (default: auto)')
     parser.add_argument('--dedicated-tf', action='store_true')
     parser.add_argument('--domain', default='sf32lb57.test')
     for name, port in [('http', 18080), ('https', 18443), ('dns', 53), ('ntp', 123)]:
@@ -462,6 +467,8 @@ def main():
     parser.add_argument('--rounds', type=int, default=100)
     parser.add_argument('--report-dir', type=Path, required=True)
     args = parser.parse_args()
+    if not 0 <= args.channel <= 196:
+        parser.error('Expected an AP channel in 1..196 or 0 for automatic selection')
     if not 3 <= args.rounds <= 500 or not re.fullmatch('[a-z0-9-]{1,48}[.]test', args.domain):
         parser.error('Expected 3..500 rounds and a name under .test')
     if not all(1 <= p <= 65535 for p in (args.dns_port, args.ntp_port, args.http_port, args.https_port)):
@@ -469,7 +476,13 @@ def main():
     args.report_dir.mkdir(parents=True, exist_ok=True)
     if any((args.report_dir / n).exists() for n in ('cycles.csv', 'results.jsonl', 'report.md')):
         parser.error('Use a new report directory')
-    result = {'app': 'sf32lb57_network', 'rounds': args.rounds, 'status': 'FAIL', 'cleanup': 'SKIP'}
+    result = {
+        'app': 'sf32lb57_network',
+        'rounds': args.rounds,
+        'channel': args.channel,
+        'status': 'FAIL',
+        'cleanup': 'SKIP',
+    }
     with handle_termination(), tempfile.TemporaryDirectory(prefix='sf32-lan-') as tmp:
         rows = run(args, Path(tmp), result)
     report(args.report_dir, result, rows)

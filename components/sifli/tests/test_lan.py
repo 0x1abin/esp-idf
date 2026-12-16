@@ -170,6 +170,8 @@ class Measurements(unittest.TestCase):
             path = Path(tmp)
             lab = Lab(ipaddress.ip_interface('192.0.2.1/24'), path, rounds=3)
             settings = lan_test.settings(lab, path, 3, 'example', 'password')
+            self.assertEqual(settings['TEST_LAN_CHANNEL'], 0)
+            settings = lan_test.settings(lab, path, 3, 'example', 'password', channel=11)
             pem = (path / 'lan_root.pem').read_bytes()
             config = ''.join(
                 f'#define CONFIG_{k} {json.dumps(v) if isinstance(v, str) else int(v)}\n' for k, v in settings.items()
@@ -178,6 +180,7 @@ class Measurements(unittest.TestCase):
             for bad in [
                 config + '#define CONFIG_TEST_NETWORK_PUBLIC 1',
                 config.replace('18080', '18180'),
+                config.replace('TEST_LAN_CHANNEL 11', 'TEST_LAN_CHANNEL 0'),
                 config.replace('LAN 1', 'LAN 0'),
             ]:
                 with self.assertRaises(ValueError):
@@ -239,6 +242,7 @@ class Measurements(unittest.TestCase):
             args = SimpleNamespace(
                 dedicated_tf=True,
                 interface='en0',
+                channel=0,
                 domain='sf32lb57.test',
                 http_port=18080,
                 https_port=18443,

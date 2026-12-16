@@ -177,12 +177,17 @@ def check(app, log):
     if app == 'sf32lb57_epd':
         return 'FT5446 probe PASS' in log and re.search(r'VBAT raw \d+', log)
     if app == 'sf32lb57_http':
-        return re.search(r'Local HTTP PASS 10 x 3 redirects.*Local WebSocket PASS.*HTTP server stop PASS', log, re.S)
+        return re.search(
+            r'Local HTTP PASS 10 x 3 redirects.*Local same-port TLS PASS.*Local custom retry PASS.*'
+            r'Local WebSocket PASS.*HTTP server stop PASS',
+            log,
+            re.S,
+        )
     if app == 'sf32lb57_network':
         return check_network(log)
     if app == 'sf32lb57_compat' and 'Runtime stress PASS' in log:
         samples = re.findall(r'stress: round (\d+) packets (\d+) free SRAM (\d+)', log)
-        if [int(n) for n, _, _ in samples] != [1, *range(10, 101, 10)]:
+        if 'NVS encryption rejected' not in log or [int(n) for n, _, _ in samples] != [1, *range(10, 101, 10)]:
             return False
         baseline = int(samples[0][2])
         return log.rfind('stress: round') < log.index('Runtime stress PASS') and all(

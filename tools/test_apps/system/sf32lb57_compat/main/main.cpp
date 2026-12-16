@@ -360,6 +360,14 @@ extern "C" void app_main()
     check_ipc();
     std::puts("Checking esp_timer");
     check_clock();
+#if CONFIG_IDF_TARGET_SF32LB57
+    // Never pass a writable partition to a negative encryption test.
+    nvs_sec_cfg_t keys = {};
+    CHECK(nvs_flash_secure_init(&keys) == ESP_ERR_NOT_SUPPORTED);
+    CHECK(nvs_flash_generate_keys(nullptr, &keys) == ESP_ERR_NOT_SUPPORTED);
+    CHECK(nvs_flash_read_security_cfg(nullptr, &keys) == ESP_ERR_NOT_SUPPORTED);
+    std::puts("NVS encryption rejected");
+#endif
 #ifdef CONFIG_TEST_RUNTIME_STRESS
     stress_runtime();
     return;

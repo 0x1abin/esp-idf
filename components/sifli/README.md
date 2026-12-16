@@ -109,7 +109,9 @@ grep CONFIG_SIFLI_BOARD sdkconfig
 ## 构建和移植
 
 1. IDF CMake v1/v2 解析工程、额外目录、托管组件和内置组件。SF32LB57 的内置组件集合由
-   [platform.cmake](platform.cmake) 提供。工程应在 `idf_component_register` 中声明
+   [platform.cmake](platform.cmake) 提供。两套构建系统共用基础组件列表和隐式依赖筛选规则。
+   筛选只作用于 IDF 内置组件，工程同名组件、`EXTRA_COMPONENT_DIRS` 和显式依赖保留原有优先级。
+   工程应在 `idf_component_register` 中声明
    `REQUIRES` 或 `PRIV_REQUIRES`，尤其是 `esp_wifi`、`esp_netif`、`fatfs`、`esp_adc` 和网络协议组件。
    缺少移植的组件会在配置或编译时报告。使用 SiFli 原生头文件需声明 `sifli_sdk`，
    建议将原生 HAL 与 IDF 接口放在不同的翻译单元，避免宏重名或同时操作同一设备。
@@ -143,13 +145,17 @@ SDIO 接线、供电和 PDN 由 BSP 提供。使用 `SIFLI_WIFI_MODULE_NONE` 可
 `WIFI_EVENT_STA_CONNECTED` 只表示已关联。断开后由应用控制重试，停止时关闭驱动和模组电源。
 错误或超时需要处理返回值，收发仍在进行时停止操作可能返回 `ESP_ERR_INVALID_STATE`。
 
-网络栈使用 SDK 的单一 lwIP。默认 STA 复用 WLAN 已注册的网卡和 DHCP 客户端。静态地址应先停用 DHCP。
+网络栈使用 SDK 的单一 lwIP。SDK 根据实际依赖确定 Socket 数量和回环支持。依赖 `lwip` 的组件通过
+`net.rsp` 获取 `CONFIG_LWIP_MAX_SOCKETS` 和启用时的 `CONFIG_LWIP_NETIF_LOOPBACK`，这两项不写入
+全局 `sdkconfig.h`。普通客户端默认 8 个 Socket，启用 HTTP Server 后为 12 个并打开回环。
+默认 STA 复用 WLAN 已注册的网卡和 DHCP 客户端。静态地址应先停用 DHCP。
 TLS 客户端使用 IDF 的 mbedTLS、软件密码算法、芯片 TRNG、RT-Thread 互斥和系统时间。
 TLS 1.2 和 1.3 都启用，esp-tls 处理握手后的会话票据。mbedTLS 从 1 KiB 起优先在 PSRAM 分配缓冲区，
 为并发连接、线程栈和 SDMMC DMA 留出内部 SRAM。
 连接 HTTPS 前用 `esp_netif_sntp` 校时并提供适用的 CA。不要关闭证书链或主机名验证。
 测试凭据只在本地 menuconfig 输入。配置文件和固件都可能包含凭据，请勿提交。
 平台日志会过滤原版 station 示例的口令输出，分享日志前仍需检查 SSID、地址和业务内容。
+HTTP 客户端沿用上游默认 User-Agent `ESP32 HTTP Client/1.0`。需要标识设备时由应用设置 `esp_http_client_config_t.user_agent`。
 
 ## 源码兼容矩阵
 
@@ -164,7 +170,7 @@ TLS 1.2 和 1.3 都启用，esp-tls 处理握手后的会话票据。mbedTLS 从
 | esp_timer、esp_driver_gptimer | GPTIM1 微秒时基与任务回调，GPTIM2 单次、重载和动态报警中断 | GPTimer 仅向上，分频需整除，避免长时间屏蔽溢出中断 |
 | esp_driver_uart | UART_NUM_1/2 映射 USART2/3，收发队列、阻塞读写、事件 | UART1 留给控制台，使用 8 数据位，无硬件流控 |
 | esp_adc、esp_driver_ledc | ADC1 单次原始值与硬件校准，ATIM1 四路 PWM | ADC 12 位、0 dB，外部模拟引脚需匹配板级复用。PWM 共用一个频率 |
-| esp_partition、spi_flash、nvs_flash | Flash 容量、nvs 读写擦除、原版 NVS C/C++ 核心 | 仅 nvs 数据分区，未支持加密 |
+| esp_partition、spi_flash、nvs_flash | Flash 容量、nvs 读写擦除、原版 NVS C/C++ 核心 | 仅 nvs 数据分区。安全初始化、分区密钥生成和读取均在访问 Flash 前返回 `ESP_ERR_NOT_SUPPORTED` |
 | esp_event、esp_ringbuf | IDF 原版事件循环和环形缓冲区 | 以已移植的 FreeRTOS 接口为限 |
 | fatfs、sdmmc、esp_driver_sdmmc、vfs | SDK DFS + FatFs、文件描述符、stdio、目录、扇区访问 | SDMMC2 四线，单卡 /sdcard，不自动格式化，已挂载时禁止裸写 |
 | esp_wifi、esp_wifi_remote | 扫描、STA、连接与断开、RSSI、MAC、启停 | RAM 配置，异步扫描只接受默认参数，未实现 SoftAP |
@@ -188,7 +194,7 @@ ESP 专属寄存器、汇编、预编译库、双核调度和硬件加密需单�
 Mac 临时提供 DNS、SNTP、HTTP(S)、WebSocket、TCP 和 UDP 服务。Mac 与开发板需同一子网且能直接互通。
 原版网络协议示例保持免改编译，公网访问只用于手工诊断，公网超时或第三方服务 403 不影响局域网判定。
 
-[本次发行验收记录](tests/release-report-20261216.md)列出双主机安装、工程回归和局域网复测结果。[早期局域网记录](tests/board-report-20261216.md)保留了串口缺失两条任务记录时的原始判断。
+[发行验收记录](tests/release-report-20261216.md)列出双主机安装、工程回归和局域网复测结果。[上游差异收敛复验](tests/release-report-20261216.md#上游差异收敛复验)列出保留的公共文件改动和最新的 Wi-Fi 接入失败记录。[早期局域网记录](tests/board-report-20261216.md)保留了串口缺失两条任务记录时的原始判断。
 
 [2026-12-15 V1.1 真机报告](tests/board-report-20261215.md)记录了双路 HTTPS 和 TF 百轮测试、HTTP 握手超时诊断、构建矩阵及待验证项。
 
@@ -209,7 +215,8 @@ python components/sifli/tests/build.py --sta-only --only sf32lb57_network
 公共 API 工程让 ARM 编译器核对上游声明与适配头文件的类型，覆盖 GPIO、UART、SPI、I²C、Wi-Fi 和 netif 的 16 个常用函数。
 
 可用 `--only scan station https_request` 缩小范围。构建矩阵检查架构、入口、镜像大小、BSP 选择、
-无线符号与基础工程裁剪，并在综合工程检查增量构建和可选的 ESP32-S3 切换。
+无线符号与基础工程裁剪，同时核对 `project_description.json` 的 ELF、镜像和监控波特率。
+综合工程检查增量构建和可选的 ESP32-S3 切换。HTTP 回环工程分别编译启用和关闭 WebSocket 的版本，均需启用 lwIP 回环和 12 个 Socket。
 `--stress` 会在综合工程启用无人值守的运行时压测，在网络工程仅编译手工公网探测配置。默认网络构建会确认局域网证书和测试代码已链接，检查镜像不含原有的公网校时和 HTTPS 测试域名。
 构建脚本使用占位 SSID。真机测试需按示例说明单独配置测试网络和专用卡。
 主机 C 测试只覆盖非阻塞路径和引脚保护。它们无法验证真实中断、时钟、电源时序或射频。
@@ -221,7 +228,7 @@ python components/sifli/tests/build.py --sta-only --only sf32lb57_network
 | generic_gpio、uart_echo、gptimer、oneshot_read、ledc_basic | 核对测试引脚后验证回环、中断、回显、动态报警、采样和波形。原版 LEDC 在 V1.1 上仅构建 |
 | sdmmc、scan、station | 专用卡挂载和写读、真实 AP 列表、STA 取得 IPv4 及断线恢复 |
 | http_request、https_request、esp_http_client | 原版编译回归。板上使用局域网综合工程验证 DNS、Socket、校时、证书以及完整 HTTP 请求序列 |
-| [sf32lb57_http](../../tools/test_apps/system/sf32lb57_http) | 板内 HTTP 重定向、WebSocket 握手和回显、服务器停止，全程无需 AP |
+| [sf32lb57_http](../../tools/test_apps/system/sf32lb57_http) | 板内 HTTP 重定向、同端口切换协议、自定义传输与异步重试、WebSocket 握手和回显、服务器停止，全程无需 AP |
 | [sf32lb57_epd_scan](../../examples/sifli/sf32lb57_epd_scan) | 发现至少一个 AP 后释放扫描记录并关闭模组 |
 | [sf32lb57_epd](../../examples/sifli/sf32lb57_epd)、[sf32lb57_network](../../examples/sifli/sf32lb57_network) | 参考板接线检查、错误证书、并发 HTTPS 与文件读写、断电重连和堆变化 |
 
@@ -259,7 +266,6 @@ python components/sifli/tests/hardware.py --port "$PORT" --serial-number "$SERIA
 
 ### 可选公网诊断
 
-SF32LB57 使用 `ESP-IDF/sf32lb57` 作为 HTTP 客户端的默认 User-Agent，可通过应用的 `user_agent` 覆盖。
 原版客户端按两轮 REST、编码查询、原生请求、HTTPS、重定向、流读取、分块收发及错误 URL 拒绝逐项计数。
 遇到 TCP 超时，可启用 `CONFIG_SIFLI_LWIP_CONNECT_TRACE` 后重新编译。诊断只在可写等待超时时采样最大被监听描述符，
 不会延长应用设置的等待时间。检查 `syn_sent`、重传次数 `rtx`、待确认和未发送队列、重传计时器刻度及 Socket 占用量。

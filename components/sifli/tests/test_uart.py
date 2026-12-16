@@ -9,7 +9,10 @@ from check_uart import evaluate
 
 class TranscriptTests(unittest.TestCase):
     def test_loopback_requires_both_protocols_and_shutdown(self):
-        log = 'Local HTTP PASS 10 x 3 redirects\nLocal WebSocket PASS\nHTTP server stop PASS'
+        log = (
+            'Local HTTP PASS 10 x 3 redirects\nLocal same-port TLS PASS\nLocal custom retry PASS\n'
+            'Local WebSocket PASS\nHTTP server stop PASS'
+        )
         self.assertTrue(check('sf32lb57_http', log))
         for text in log.splitlines():
             self.assertFalse(check('sf32lb57_http', log.replace(text, '')))
@@ -46,6 +49,8 @@ class TranscriptTests(unittest.TestCase):
 
     def test_runtime_stress_requires_all_samples(self):
         log = ''.join(f'stress: round {r} packets {r * 256} free SRAM 1234\n' for r in [1, *range(10, 101, 10)])
+        self.assertFalse(check('sf32lb57_compat', log + 'Runtime stress PASS'))
+        log = 'NVS encryption rejected\n' + log
         self.assertFalse(check('sf32lb57_compat', log))
         self.assertTrue(check('sf32lb57_compat', log + 'Runtime stress PASS'))
         self.assertFalse(check('sf32lb57_compat', log.replace('25600', '25599') + 'Runtime stress PASS'))

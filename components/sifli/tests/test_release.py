@@ -3,11 +3,13 @@
 
 import hashlib
 import json
+import os
 import re
 import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import MagicMock
 from unittest.mock import patch
 
 from check_uart import evaluate
@@ -34,6 +36,41 @@ class ReleaseTests(unittest.TestCase):
                 self.assertFalse(optional.intersection(selected))
             explicit = idf_tools.expand_tools_arg(['all'], definitions, ['sf32lb57'])
             self.assertTrue(optional.issubset(explicit))
+
+    def test_monitor_uses_application_elf_and_idf_baud_precedence(self):
+        idf = ROOT.parents[1]
+        with patch.object(sys, 'path', [str(idf / 'tools'), *sys.path]):
+            from idf_py_actions import serial_ext
+
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {'IDF_PATH': str(idf)}, clear=True):
+            build = Path(tmp)
+            for name in ('app.elf', 'main.elf', 'sdkconfig'):
+                (build / name).touch()
+            desc = dict(
+                target='sf32lb57',
+                app_elf='app.elf',
+                monitor_baud='1000000',
+                monitor_toolprefix='arm-none-eabi-',
+                config_file=str(build / 'sdkconfig'),
+            )
+            (build / 'project_description.json').write_text(json.dumps(desc))
+            monitor = serial_ext.action_extensions({}, tmp)['actions']['monitor']['callback']
+            args = serial_ext.PropertyDict(project_dir=tmp, build_dir=tmp, port='test', baud='460800', no_hints=True)
+            ctx = MagicMock()
+            for env, global_baud, local, expected in (
+                ({}, False, None, '1000000'),
+                ({}, True, None, '460800'),
+                ({'MONITORBAUD': '115200'}, True, None, '115200'),
+                ({'MONITORBAUD': '115200', 'IDF_MONITOR_BAUD': '57600'}, True, None, '57600'),
+                ({'IDF_MONITOR_BAUD': '57600'}, True, '230400', '230400'),
+            ):
+                ctx._parameter_source = {'baud': serial_ext.ParameterSource.COMMANDLINE if global_baud else None}
+                with patch.dict(os.environ, env), patch.object(serial_ext, 'RunTool') as run:
+                    monitor('monitor', ctx, args, '', local, False, False, False, '', False, False)
+                cmd = run.call_args.args[1]
+                self.assertEqual(cmd[cmd.index('-b') + 1], expected)
+                self.assertIn('--no-reset', cmd)
+                self.assertEqual([arg for arg in cmd if arg.endswith('.elf')], [str(build / 'app.elf')])
 
     def test_capabilities(self):
         soc = ROOT.parent / 'soc/sf32lb57/include/soc'

@@ -2,6 +2,7 @@
 // Run without a radio. Exercise the IDF client and server on the same lwIP instance.
 #include "esp_http_server.h"
 #include "esp_http_client.h"
+#include "esp_transport.h"
 #include "esp_netif.h"
 #include "esp_event.h"
 #include "lwip/sockets.h"
@@ -20,6 +21,7 @@ static esp_err_t respond(httpd_req_t *req)
     return httpd_resp_sendstr(req, "next");
 }
 
+#if CONFIG_HTTPD_WS_SUPPORT
 static esp_err_t echo(httpd_req_t *req)
 {
     if (req->method == HTTP_GET)
@@ -30,6 +32,7 @@ static esp_err_t echo(httpd_req_t *req)
         return ESP_FAIL;
     return httpd_ws_send_frame(req, &frame);
 }
+#endif
 
 struct response {
     unsigned hops;
@@ -75,6 +78,58 @@ static void redirects(void)
     puts("Local HTTP PASS 10 x 3 redirects");
 }
 
+static void same_port_upgrade(void)
+{
+    esp_http_client_config_t cfg = {.url = BASE "/ok", .timeout_ms = 2000};
+    for (int closed = 0; closed <= 1; ++closed) {
+        esp_http_client_handle_t client = esp_http_client_init(&cfg);
+        CHECK(client);
+        ESP_ERROR_CHECK(esp_http_client_perform(client));
+        CHECK(esp_http_client_get_status_code(client) == 200);
+        int fd = esp_http_client_get_socket(client);
+        CHECK(fd >= 0);
+        ESP_ERROR_CHECK(esp_http_client_set_url(client, "/ok"));
+        CHECK(esp_http_client_get_socket(client) == fd);
+        if (closed)
+            ESP_ERROR_CHECK(esp_http_client_close(client));
+        // This server only speaks plaintext. A stale TCP transport would succeed.
+        ESP_ERROR_CHECK(esp_http_client_set_url(client, "https://127.0.0.1:18080/ok"));
+        CHECK(esp_http_client_get_socket(client) < 0);
+        CHECK(esp_http_client_open(client, 0) == ESP_ERR_HTTP_CONNECT);
+        ESP_ERROR_CHECK(esp_http_client_cleanup(client));
+    }
+    puts("Local same-port TLS PASS");
+}
+
+#if CONFIG_ESP_HTTP_CLIENT_ENABLE_CUSTOM_TRANSPORT
+static unsigned attempts;
+static int pending(esp_transport_handle_t t, const char *host, int port, int timeout_ms)
+{
+    CHECK(port == 18080);
+    ++attempts;
+    return 0; // Still connecting
+}
+
+static void custom_retry(void)
+{
+    esp_transport_handle_t transport = esp_transport_init();
+    CHECK(transport);
+    ESP_ERROR_CHECK(esp_transport_set_async_connect_func(transport, pending));
+    esp_http_client_config_t cfg = {.url = BASE "/ok", .transport = transport, .is_async = true};
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    CHECK(client);
+    CHECK(esp_http_client_open(client, 0) == ESP_ERR_HTTP_EAGAIN);
+    CHECK(esp_http_client_open(client, 0) == ESP_ERR_HTTP_EAGAIN);
+    ESP_ERROR_CHECK(esp_http_client_set_url(client, "https://127.0.0.1:18080/ok"));
+    CHECK(esp_http_client_open(client, 0) == ESP_ERR_HTTP_EAGAIN);
+    CHECK(attempts == 3);
+    ESP_ERROR_CHECK(esp_http_client_cleanup(client));
+    ESP_ERROR_CHECK(esp_transport_destroy(transport));
+    puts("Local custom retry PASS");
+}
+#endif
+
+#if CONFIG_HTTPD_WS_SUPPORT
 static void exchange(int fd, void *buf, size_t size, bool write)
 {
     uint8_t *p = buf;
@@ -114,6 +169,7 @@ static void websocket(void)
     CHECK(!close(fd));
     puts("Local WebSocket PASS");
 }
+#endif
 
 void app_main(void)
 {
@@ -130,12 +186,20 @@ void app_main(void)
         {.uri = "/b", .method = HTTP_GET, .handler = respond, .user_ctx = "/c"},
         {.uri = "/c", .method = HTTP_GET, .handler = respond, .user_ctx = "/ok"},
         {.uri = "/ok", .method = HTTP_ANY, .handler = respond},
+#if CONFIG_HTTPD_WS_SUPPORT
         {.uri = "/ws", .method = HTTP_GET, .handler = echo, .is_websocket = true},
+#endif
     };
     for (unsigned i = 0; i < sizeof(routes) / sizeof(routes[0]); ++i)
         ESP_ERROR_CHECK(httpd_register_uri_handler(server, &routes[i]));
     redirects();
+    same_port_upgrade();
+#if CONFIG_ESP_HTTP_CLIENT_ENABLE_CUSTOM_TRANSPORT
+    custom_retry();
+#endif
+#if CONFIG_HTTPD_WS_SUPPORT
     websocket();
+#endif
     ESP_ERROR_CHECK(httpd_stop(server));
     ESP_ERROR_CHECK(esp_event_loop_delete_default());
     ESP_ERROR_CHECK(esp_netif_deinit());

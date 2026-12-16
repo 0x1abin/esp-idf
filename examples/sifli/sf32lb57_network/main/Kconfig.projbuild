@@ -24,6 +24,10 @@ menu "EPD network and TF card test"
             SNTP and HTTPS. The UART reports this mode separately.
     endchoice
     if TEST_NETWORK_LAN
+    config TEST_LAN_CHANNEL
+        int "Test AP channel (0 for automatic selection)"
+        range 0 196
+        default 0
     config TEST_LAN_IP
         string "LAN fixture IPv4"
         default ""

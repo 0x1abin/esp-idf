@@ -2,6 +2,7 @@
 """Run from an exported IDF shell. Uses temporary copies and never opens a serial port."""
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -39,7 +40,7 @@ EXTENDED = [
 ]
 
 
-def check(project, v2, switch, stress=False, sta_only=False):
+def check(project, v2, switch, stress=False, sta_only=False, *, websocket=True):
     env = os.environ.copy()
     for key in ('IDF_TARGET', 'IDF_BUILD_V2'):
         env.pop(key, None)
@@ -63,6 +64,11 @@ def check(project, v2, switch, stress=False, sta_only=False):
     assert '#define CONFIG_IDF_TARGET_ARCH_ARM 1' in config
     assert '#define CONFIG_IDF_TARGET_SF32LB57 1' in config
     (elf,) = build.glob('*.elf')
+    desc = json.loads((build / 'project_description.json').read_text())
+    assert desc['app_elf'] == elf.name and str(desc['monitor_baud']) == '1000000'
+    (image,) = (build / 'sifli').glob('*/build_*/main.bin')
+    assert desc['app_bin'] == elf.with_suffix('.bin').name
+    assert (build / desc['app_bin']).read_bytes() == image.read_bytes()
     symbols = subprocess.check_output(['arm-none-eabi-nm', elf], text=True)
     for symbol in ('app_main', 'rtthread_startup', 'main', 'Reset_Handler', '__Vectors'):
         assert ' ' + symbol + '\n' in symbols, symbol
@@ -90,6 +96,18 @@ def check(project, v2, switch, stress=False, sta_only=False):
         assert 'CONFIG_EXAMPLE_CONNECT_IPV6 1' not in config
         (rtconfig,) = (build / 'sifli').glob('*/build_*/rtconfig.h')
         assert f'AIC8800_RTOS_WIRELESS_PWR_GPIO {9 if epd else -1}\n' in rtconfig.read_text()
+    if project.name in ('http_request', 'https_request', 'esp_http_client', 'sf32lb57_http', 'sf32lb57_network'):
+        server = project.name == 'sf32lb57_http'
+        sockets = 12 if server else 8
+        net = (image.parents[1] / 'net.rsp').read_text().splitlines()
+        rt = (image.parent / 'rtconfig.h').read_text().splitlines()
+        assert f'#define RT_MEMP_NUM_NETCONN {sockets}' in rt
+        assert f'-DCONFIG_LWIP_MAX_SOCKETS={sockets}' in net
+        assert ('#define RT_LWIP_NETIF_LOOPBACK 1' in rt) == server
+        assert ('-DCONFIG_LWIP_NETIF_LOOPBACK=1' in net) == server
+        assert 'CONFIG_LWIP_MAX_SOCKETS' not in config and 'CONFIG_LWIP_NETIF_LOOPBACK' not in config
+    if project.name in ('http_request', 'https_request', 'esp_http_client'):
+        assert 'CONFIG_EXAMPLE_WIFI_SCAN_RSSI_THRESHOLD' not in config
     if project.name == 'esp_http_client':
         assert (' T __wrap_lwip_select' in symbols) == stress
     if project.name == 'sf32lb57_network':
@@ -110,9 +128,11 @@ def check(project, v2, switch, stress=False, sta_only=False):
         for symbol in required:
             assert f' T {symbol}\n' in symbols, symbol
     if project.name == 'sf32lb57_http':
-        assert 'CONFIG_HTTPD_WS_SUPPORT 1' in config and 'CONFIG_LWIP_NETIF_LOOPBACK 1' in config
+        assert ('CONFIG_HTTPD_WS_SUPPORT 1' in config) == websocket
+        assert (' T httpd_ws_send_frame' in symbols) == websocket
+        assert 'CONFIG_ESP_HTTP_CLIENT_ENABLE_CUSTOM_TRANSPORT 1' in config
         assert 'wifi_driver_init' not in symbols
-        for symbol in ('httpd_start', 'httpd_ws_send_frame', 'netif_loop_output', 'esp_http_client_perform'):
+        for symbol in ('httpd_start', 'netif_loop_output', 'esp_http_client_perform'):
             assert f' T {symbol}\n' in symbols, symbol
     if project.name == 'sf32lb57_custom_board':
         assert 'CONFIG_SIFLI_CUSTOM_BOARD 1' in config
@@ -195,4 +215,11 @@ if __name__ == '__main__':
                     with (copy / 'sdkconfig.defaults').open('a') as defaults:
                         defaults.write('\nCONFIG_TEST_RUNTIME_STRESS=y\n')
             check(copy, options.v2, options.esp32s3, options.stress, options.sta_only)
+            if copy.name == 'sf32lb57_http':
+                # The server control socket needs loopback even without WebSocket routes.
+                defaults = copy / 'sdkconfig.defaults'
+                defaults.write_text(
+                    defaults.read_text().replace('CONFIG_HTTPD_WS_SUPPORT=y', 'CONFIG_HTTPD_WS_SUPPORT=n')
+                )
+                check(copy, options.v2, False, websocket=False)
             print(f'PASS {path}', flush=True)
