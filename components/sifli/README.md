@@ -145,6 +145,12 @@ SDIO 接线、供电和 PDN 由 BSP 提供。使用 `SIFLI_WIFI_MODULE_NONE` 可
 `WIFI_EVENT_STA_CONNECTED` 只表示已关联。断开后由应用控制重试，停止时关闭驱动和模组电源。
 错误或超时需要处理返回值，收发仍在进行时停止操作可能返回 `ESP_ERR_INVALID_STATE`。
 
+`esp_wifi_connect()` 按 SSID 定向扫描，首次连接从匹配的接入点中选择信号最强的一个。
+接入失败后，应用再次调用时优先尝试相同认证方式的其他 BSSID，仍遵守应用指定的 BSSID、信道和 RSSI 门槛。
+只有一个匹配项时仍可重试该接入点。最近两个失败的 BSSID 只存于 RAM，模组重启后可继续使用。
+成功关联、重新配置或反初始化时清空记录。距离上次接入失败达到 60 秒时，下次连接按首次连接处理。
+每次调用至多发起一次底层接入，应用负责限制次数和安排重试间隔。
+
 网络栈使用 SDK 的单一 lwIP。SDK 根据实际依赖确定 Socket 数量和回环支持。依赖 `lwip` 的组件通过
 `net.rsp` 获取 `CONFIG_LWIP_MAX_SOCKETS` 和启用时的 `CONFIG_LWIP_NETIF_LOOPBACK`，这两项不写入
 全局 `sdkconfig.h`。普通客户端默认 8 个 Socket，启用 HTTP Server 后为 12 个并打开回环。
@@ -194,7 +200,7 @@ ESP 专属寄存器、汇编、预编译库、双核调度和硬件加密需单�
 Mac 临时提供 DNS、SNTP、HTTP(S)、WebSocket、TCP 和 UDP 服务。Mac 与开发板需同一子网且能直接互通。
 原版网络协议示例保持免改编译，公网访问只用于手工诊断，公网超时或第三方服务 403 不影响局域网判定。
 
-[发行验收记录](tests/release-report-20261216.md)列出双主机安装、工程回归和局域网复测结果。[上游差异收敛复验](tests/release-report-20261216.md#上游差异收敛复验)列出保留的公共文件改动和最新的 Wi-Fi 接入失败记录。[早期局域网记录](tests/board-report-20261216.md)保留了串口缺失两条任务记录时的原始判断。
+[发行验收记录](tests/release-report-20261216.md)列出双主机安装、工程回归和局域网复测结果。[上游差异收敛复验](tests/release-report-20261216.md#上游差异收敛复验)列出保留的公共文件改动。[AIC 接入排查](tests/release-report-20261216.md#aic8800d40-n-接入排查与-20-轮复测)记录自动选网、限定信道和固定接入点的对照结果。[早期局域网记录](tests/board-report-20261216.md)保留了串口缺失两条任务记录时的原始判断。
 
 [2026-12-15 V1.1 真机报告](tests/board-report-20261215.md)记录了双路 HTTPS 和 TF 百轮测试、HTTP 握手超时诊断、构建矩阵及待验证项。
 
@@ -243,6 +249,7 @@ python components/sifli/tests/lan_test.py --port "$ESPPORT" --serial-number "$SE
 ```
 
 压力请求仅在 DNS 解析、连接或超时出错且没有 TLS 库错误及证书校验标志时重试，总计最多三次。不会重试证书错误。报告分开列出无线重连、AIC 返回值和 HTTPS 建连错误码。
+`results.jsonl` 的 `join_received_utc` 记录轮号、尝试序号和主机收到接入失败日志的 UTC 时间，便于对照热点日志。串口缓冲和连接超时可能使时间晚于实际断开时刻。
 以 `lan_test.py` 的板端和服务端联合结果为准。仅串口记录不足以验证请求次数、长连接复用和上传内容。
 
 ### V1.1 串口自动回归
