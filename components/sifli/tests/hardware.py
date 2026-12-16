@@ -81,7 +81,7 @@ def prepare_cleanup(work, previous, destination):
     return length
 
 
-def monitor(app, port, config='', report=None):
+def monitor(app, port, config='', report=None, observe=None):
     import serial
 
     # CH343 control lines must be deasserted before opening the console.
@@ -116,6 +116,8 @@ def monitor(app, port, config='', report=None):
             chunk = uart.read(4096).decode(errors='replace').replace('\r', '')
             recent = log[-100:] + chunk
             log += chunk
+            if chunk and observe is not None:
+                observe(chunk)
             # A short, one-shot app can finish between sftool closing the
             # port and the host opening it. Never reboot during storage I/O.
             if app in ('sf32lb57_epd', 'scan') and not log and not rebooted:

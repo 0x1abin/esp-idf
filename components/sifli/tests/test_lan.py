@@ -1,0 +1,198 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Host-only LAN protocol, measurement and cleanup checks."""
+
+import errno
+import ipaddress
+import json
+import socket
+import struct
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+from unittest.mock import patch
+
+import lan_test
+from lan_fixture import Lab
+from lan_fixture import dns_reply
+from lan_fixture import ntp_reply
+
+
+class ProtocolTests(unittest.TestCase):
+    def test_local_dns(self):
+        def query(name):
+            question = b''.join(bytes([len(part)]) + part for part in name.split(b'.'))
+            return dns_reply(b'\x12\x34\x01\0\0\1' + bytes(6) + question + b'\0\0\1\0\1', 'sf32lb57.test', '192.0.2.1')
+
+        for prefix in (b'', b'other.', b'expired.', b'untrusted.'):
+            reply, key = query(prefix + b'SF32LB57.test')
+            self.assertEqual(key, 'dns')
+            self.assertEqual(reply[:2], b'\x12\x34')
+            self.assertEqual(reply[-4:], socket.inet_aton('192.0.2.1'))
+        for domain in (b'missing.sf32lb57.test', b'outside.invalid'):
+            reply, key = query(domain)
+            self.assertEqual(reply[3] & 15, 3)
+            self.assertEqual(reply[6:8], bytes(2))
+        self.assertEqual(dns_reply(b'\0' * 14, 'a.test', '192.0.2.1'), (None, None))
+
+    def test_sntp(self):
+        packet = b'\x23' + bytes(39) + b'12345678'
+        reply = ntp_reply(packet)
+        self.assertEqual(len(reply), 48)
+        self.assertEqual(reply[24:32], packet[40:])
+        self.assertEqual(reply[0] & 7, 4)
+        self.assertGreater(struct.unpack('!I', reply[40:44])[0], 2208988800)
+        self.assertIsNone(ntp_reply(reply))
+        self.assertIsNone(ntp_reply(packet[:-1]))
+
+    def test_conflict_releases_already_started_services(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch('lan_fixture.TCP') as tcp,
+            patch('lan_fixture.threading.Thread'),
+        ):
+            listener = MagicMock()
+            conflict = OSError(errno.EADDRINUSE, 'occupied')
+            tcp.side_effect = [listener, conflict]
+            with self.assertRaises(OSError) as error, Lab(ipaddress.ip_interface('192.0.2.1/24'), Path(tmp)):
+                self.fail('A port conflict must cancel startup')
+            self.assertEqual(error.exception.errno, errno.EADDRINUSE)
+            listener.shutdown.assert_called_once()
+            listener.server_close.assert_called_once()
+
+    def test_udp_fallback_only_on_permission_error(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch('lan_fixture.TCP'),
+            patch('lan_fixture.UDP') as udp,
+            patch('lan_fixture.threading.Thread'),
+            patch('lan_fixture.socket.socket'),
+        ):
+            udp.side_effect = [PermissionError(), MagicMock(), PermissionError(), MagicMock(), MagicMock()]
+            with Lab(ipaddress.ip_interface('192.0.2.1/24'), Path(tmp)) as lab:
+                self.assertEqual(lab.ports['dns'], 15053)
+                self.assertEqual(lab.ports['sntp'], 15123)
+
+    def test_server_rejects_missing_duplicate_and_no_reuse(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lab = Lab(ipaddress.ip_interface('192.0.2.1/24'), Path(tmp), rounds=3)
+            self.assertEqual([x.name for x in Path(tmp).iterdir()], ['lan_root.pem'])
+            lab.counts.update({'GET /rest': 10, 'GET /done': 30, 'GET /stress/1/1': 2})
+            missing = lab.missing()
+            self.assertIn('GET /stress/1/1', missing)
+            self.assertIn('GET /stress/3/2', missing)
+            self.assertIn('reuse', missing)
+            self.assertNotIn('GET /rest', missing)
+            self.assertNotIn('GET /done', missing)
+
+
+class Measurements(unittest.TestCase):
+    def setUp(self):
+        self.log = '\n'.join(lan_test.MARKERS) + '\nLAN clock delta -50 ms\n'
+        self.log += ''.join(f'LAN HTTP {i} PASS\n' for i in range(1, 11))
+        for i in range(1, 4):
+            self.log += f'LAN DHCP {i}\nLAN GET {i} 1 attempts {i} result 0\nLAN GET {i} 2 attempts 1 result 0\n'
+            self.log += f'Cycle {i} free SRAM 20000 PSRAM 30000\n'
+            self.log += f'Resources {i} min 24576 largest 19000 stacks 1600 1700 1800 sockets 0/0\n'
+
+    def evaluate(self, log):
+        result = {'status': 'PASS'}
+        sample = lan_test.Samples()
+        sample.log = log
+        rows = sample.assess(result, 3)
+        self.assertTrue(all(len(row) == len(lan_test.FIELDS) for row in rows))
+        return result
+
+    def test_both_workers_and_retries(self):
+        result = self.evaluate(self.log + 'password:private-value\n')
+        self.assertEqual(result['status'], 'PASS')
+        self.assertEqual(result['first_success'], 4)
+        self.assertEqual(result['tcp_retries'], 3)
+        self.assertNotIn('private-value', str(result))
+
+    def test_negative_coverage(self):
+        for key, value in [
+            ('HTTP 9', 'HTTP 10'),
+            ('result 0', 'result 1'),
+            ('attempts 1', 'attempts 4'),
+            ('LAN GET 2 2', 'LAN GET 2 1'),
+            ('-50 ms', '-2001 ms'),
+            ('24576', '24575'),
+            ('hostname rejected', 'failed'),
+            ('LAN DHCP 2', 'DHCP 2'),
+            ('WebSocket PASS', ''),
+        ]:
+            with self.subTest(key=key):
+                self.assertEqual(self.evaluate(self.log.replace(key, value, 1))['status'], 'FAIL')
+
+    def test_reject_wrong_build_before_flash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            lab = Lab(ipaddress.ip_interface('192.0.2.1/24'), path, rounds=3)
+            settings = lan_test.settings(lab, path, 3, 'example', 'password')
+            pem = (path / 'lan_root.pem').read_bytes()
+            config = ''.join(
+                f'#define CONFIG_{k} {json.dumps(v) if isinstance(v, str) else int(v)}\n' for k, v in settings.items()
+            )
+            lan_test.verify_lan_build(config, settings, pem)
+            for bad in [
+                config + '#define CONFIG_TEST_NETWORK_PUBLIC 1',
+                config.replace('18080', '18180'),
+                config.replace('LAN 1', 'LAN 0'),
+            ]:
+                with self.assertRaises(ValueError):
+                    lan_test.verify_lan_build(bad, settings, pem)
+            with self.assertRaises(ValueError):
+                lan_test.verify_lan_build(config, settings, b'wrong trust root')
+
+    def test_unavailable_device_avoids_credentials_and_flash(self):
+        with (
+            patch('lan_test.identity', side_effect=OSError('wrong board')),
+            patch('lan_test.credentials') as creds,
+            patch('lan_test.flash') as flash,
+            patch('sys.stderr'),
+        ):
+            result = {}
+            self.assertEqual(lan_test.run(SimpleNamespace(dedicated_tf=True), None, result), [])
+            self.assertEqual(result['status'], 'UNAVAILABLE')
+            creds.assert_not_called()
+            flash.assert_not_called()
+
+    def test_no_tf_skip(self):
+        result = {}
+        self.assertEqual(lan_test.run(SimpleNamespace(dedicated_tf=False), None, result), [])
+        self.assertEqual(result['status'], 'SKIP')
+
+    def test_failed_monitor_still_restores(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            redirect_stdout(StringIO()),
+            patch('lan_test.identity'),
+            patch('lan_test.interface', return_value=ipaddress.ip_interface('192.0.2.1/24')),
+            patch('lan_test.credentials', return_value=('sample', 'secret')),
+            patch.object(Lab, '__enter__', lambda lab: lab),
+            patch('lan_test.build', return_value=(Path(tmp), '')),
+            patch('lan_test.prepare_cleanup', return_value=4096),
+            patch('lan_test.flash') as flash,
+            patch('lan_test.monitor', side_effect=[OSError('secret'), True]),
+        ):
+            result = {}
+            args = SimpleNamespace(
+                dedicated_tf=True,
+                interface='en0',
+                domain='sf32lb57.test',
+                http_port=18080,
+                https_port=18443,
+                dns_port=53,
+                ntp_port=123,
+                rounds=3,
+                port='test',
+            )
+            lan_test.run(args, Path(tmp), result)
+            self.assertEqual(result['cleanup'], 'PASS')
+            self.assertEqual(result['status'], 'FAIL')
+            self.assertNotIn('secret', str(result))
+            self.assertEqual(flash.call_args.args[1], Path(tmp) / 'cleanup')

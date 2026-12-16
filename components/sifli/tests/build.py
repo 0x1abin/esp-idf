@@ -37,7 +37,7 @@ EXTENDED = [
 ]
 
 
-def check(project, v2, switch, stress=False):
+def check(project, v2, switch, stress=False, sta_only=False):
     env = os.environ.copy()
     for key in ('IDF_TARGET', 'IDF_BUILD_V2'):
         env.pop(key, None)
@@ -83,8 +83,21 @@ def check(project, v2, switch, stress=False):
     if project.name == 'esp_http_client':
         assert (' T __wrap_lwip_select' in symbols) == stress
     if project.name == 'sf32lb57_network':
+        lan = not stress and not sta_only
         assert ('CONFIG_TEST_NETWORK_HTTP_PROBE 1' in config) == stress
-        for symbol in ('mbedtls_threading_set_alt', 'esp_http_client_perform', 'opendir', '__wrap_mmcsd_change'):
+        assert ('CONFIG_TEST_NETWORK_PUBLIC 1' in config) == stress
+        assert ('CONFIG_TEST_NETWORK_LOCAL_ONLY 1' in config) == sta_only
+        assert ('CONFIG_TEST_NETWORK_LAN 1' in config) == lan
+        assert (' T lan_worker' in symbols) == lan
+        assert (' T __wrap_udp_sendto' in symbols) == lan
+        if lan:
+            assert '_binary_lan_root_pem_start' in symbols
+            image = elf.with_suffix('.bin').read_bytes()
+            assert b'pool.ntp.org' not in image and b'howsmyssl.com' not in image
+        required = ['opendir', '__wrap_mmcsd_change']
+        if not sta_only:
+            required.extend(['mbedtls_threading_set_alt', 'esp_http_client_perform'])
+        for symbol in required:
             assert f' T {symbol}\n' in symbols, symbol
     if project.name == 'sf32lb57_http':
         assert 'CONFIG_HTTPD_WS_SUPPORT 1' in config and 'CONFIG_LWIP_NETIF_LOOPBACK 1' in config
@@ -119,7 +132,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--v2', action='store_true')
     parser.add_argument('--esp32s3', action='store_true', help='also switch the compatibility project to ESP32-S3')
-    parser.add_argument('--stress', action='store_true', help='build the runtime stress and network probe variants')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--sta-only', action='store_true', help='build the STA + TF variant of sf32lb57_network')
+    modes.add_argument('--stress', action='store_true', help='build the runtime stress and network probe variants')
     parser.add_argument(
         '--extended', action='store_true', help='include external Wi-Fi, storage and peripheral examples'
     )
@@ -147,7 +162,17 @@ if __name__ == '__main__':
                 with (copy / 'sdkconfig.defaults').open('a') as defaults:
                     defaults.write('\nCONFIG_TEST_NETWORK_TF=y\nCONFIG_TEST_NETWORK_SSID="test-fixture"\n')
                     if options.stress:
-                        defaults.write('CONFIG_TEST_NETWORK_HTTP_PROBE=y\nCONFIG_TEST_NETWORK_ROUNDS=10\n')
+                        defaults.write(
+                            'CONFIG_TEST_NETWORK_PUBLIC=y\nCONFIG_TEST_NETWORK_HTTP_PROBE=y\nCONFIG_TEST_NETWORK_ROUNDS=10\n'
+                        )
+                    elif options.sta_only:
+                        defaults.write('CONFIG_TEST_NETWORK_LOCAL_ONLY=y\n')
+                    else:
+                        from lan_fixture import certificates
+
+                        certificates(Path(temp), 'sf32lb57.test')
+                        defaults.write(f'CONFIG_TEST_LAN_CA="{temp}/lan_root.pem"\n')
+                        defaults.write('CONFIG_TEST_LAN_IP="192.0.2.1"\n')
             if copy.name == 'sf32lb57_compat':
                 with (copy / 'sdkconfig.defaults.sf32lb57').open('a') as defaults:
                     defaults.write('\nCONFIG_EPD_ENABLE_TOUCH=y\n')
@@ -156,5 +181,5 @@ if __name__ == '__main__':
                 if options.stress:
                     with (copy / 'sdkconfig.defaults').open('a') as defaults:
                         defaults.write('\nCONFIG_TEST_RUNTIME_STRESS=y\n')
-            check(copy, options.v2, options.esp32s3, options.stress)
+            check(copy, options.v2, options.esp32s3, options.stress, options.sta_only)
             print(f'PASS {path}', flush=True)
