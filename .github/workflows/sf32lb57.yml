@@ -1,0 +1,54 @@
+name: SF32LB57
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: ${{ matrix.os }} • ${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x86_64
+          - os: macos-15
+            arch: arm64
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Check host and release metadata
+        shell: bash
+        run: |
+          echo "IDF_TOOLS_PATH=$RUNNER_TEMP/sf32-tools" >> "$GITHUB_ENV"
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          python -m pip install jsonschema
+          IDF_MAINTAINER=1 python tools/idf_tools.py validate
+      - name: Install SF32LB57 from upstream downloads
+        run: ./install.sh sf32lb57
+      - name: Host tests and external projects
+        shell: bash
+        run: |
+          source ./export.sh
+          idf.py --list-targets | grep -w sf32lb57
+          python -m unittest discover -s components/sifli/tests -p 'test_*.py'
+          python components/sifli/tests/external.py
+          python components/sifli/tests/external.py --v2
+      - name: Install ESP32-S3 for target switching
+        run: ./install.sh esp32s3
+      - name: Build examples and switch targets
+        shell: bash
+        run: |
+          source ./export.sh
+          python components/sifli/tests/build.py --extended --esp32s3
+          python components/sifli/tests/build.py --extended --esp32s3 --v2

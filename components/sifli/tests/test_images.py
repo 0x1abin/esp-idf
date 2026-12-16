@@ -16,7 +16,7 @@ class ImageTests(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.work = Path(tmp.name)
+        self.work = Path(tmp.name).resolve()
         self.out = self.work / ('build_' + bridge.BOARD)
         self.files = [
             {'address': '0x12000000', 'path': 'ftab/ftab.bin'},
