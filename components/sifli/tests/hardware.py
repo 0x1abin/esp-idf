@@ -32,6 +32,7 @@ TIMEOUT = {
     'sf32lb57_compat': 90,
     'sdmmc': 20,
     'scan': 30,
+    'sf32lb57_epd_scan': 30,
     'station': 90,
     'http_request': 60,
     'https_request': 90,
@@ -120,7 +121,7 @@ def monitor(app, port, config='', report=None, observe=None):
                 observe(chunk)
             # A short, one-shot app can finish between sftool closing the
             # port and the host opening it. Never reboot during storage I/O.
-            if app in ('sf32lb57_epd', 'scan') and not log and not rebooted:
+            if app in ('sf32lb57_epd', 'sf32lb57_epd_scan', 'scan') and not log and not rebooted:
                 if time.monotonic() - start > 2:
                     uart.write(b'\r\nreboot\r\n')
                     rebooted = True

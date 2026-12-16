@@ -1,0 +1,7 @@
+config SIFLI_BOARD
+    string
+    default "sf32lb57-gyd7n6_hcpu"
+
+config SIFLI_CUSTOM_BOARD
+    bool
+    default y

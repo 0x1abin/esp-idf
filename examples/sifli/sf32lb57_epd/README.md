@@ -7,6 +7,10 @@
 默认测试给 FT5446 上电复位，通过 I²C2 探测 0x38，释放总线并关闭触摸供电，再读取 ADC1 通道 11 的 VBAT 原始值。
 正常日志包含 `FT5446 probe PASS` 和 `VBAT raw`，后者没有换算电池电压。不会刷新墨水屏。
 
+完成自检后可运行[独立扫描示例](../sf32lb57_epd_scan)，无需凭据、TF 卡或测试服务。
+
+For V1.1 boards, the default build probes the FT5446 at 0x38, releases touch power and prints a raw VBAT sample. It does not refresh the display. Leave the PWM fixture disabled. Follow the [English quick start](../../../components/sifli/README_EN.md) before flashing.
+
 ## 构建
 
 按[快速开始](../../../components/sifli/README.md)安装工具并备份 NOR。在本目录执行以下命令。

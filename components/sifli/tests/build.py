@@ -21,6 +21,8 @@ BSP = IDF / 'examples/sifli/sf32lb57_epd/components/sifli_board'
 EXTENDED = [
     'tools/test_apps/system/sf32lb57_http',
     'examples/sifli/sf32lb57_epd',
+    'examples/sifli/sf32lb57_epd_scan',
+    'examples/sifli/sf32lb57_custom_board',
     'examples/sifli/sf32lb57_network',
     'examples/system/freertos/real_time_stats',
     'examples/peripherals/gpio/generic_gpio',
@@ -66,11 +68,19 @@ def check(project, v2, switch, stress=False, sta_only=False):
         assert ' ' + symbol + '\n' in symbols, symbol
     assert '12020000 R __Vectors' in symbols
     assert elf.with_suffix('.bin').stat().st_size <= 0x3B2000
-    epd = use_board or project.name in ('sf32lb57_epd', 'sf32lb57_network')
+    epd = use_board or project.name in ('sf32lb57_epd', 'sf32lb57_epd_scan', 'sf32lb57_network')
     assert ('CONFIG_SIFLI_EPD_V11 1' in config) == epd
     for flag in ('SOC_WIFI_SUPPORTED', 'ESP_HOST_WIFI_ENABLED', 'ESP_WIFI_ENABLED'):
         assert f'CONFIG_{flag} 1' not in config
-    if project.name in ('scan', 'station', 'http_request', 'https_request', 'esp_http_client', 'sf32lb57_network'):
+    if project.name in (
+        'scan',
+        'station',
+        'http_request',
+        'https_request',
+        'esp_http_client',
+        'sf32lb57_network',
+        'sf32lb57_epd_scan',
+    ):
         assert 'CONFIG_SIFLI_WIFI_MODULE_AIC8800D40N 1' in config
         assert 'CONFIG_ESP_WIFI_REMOTE_LIBRARY_CUSTOM 1' in config
         assert ' T esp_wifi_remote_init' in symbols
@@ -104,8 +114,11 @@ def check(project, v2, switch, stress=False, sta_only=False):
         assert 'wifi_driver_init' not in symbols
         for symbol in ('httpd_start', 'httpd_ws_send_frame', 'netif_loop_output', 'esp_http_client_perform'):
             assert f' T {symbol}\n' in symbols, symbol
-    if project.name == 'hello_world':
+    if project.name == 'sf32lb57_custom_board':
+        assert 'CONFIG_SIFLI_CUSTOM_BOARD 1' in config
+    if project.name in ('hello_world', 'sf32lb57_custom_board', 'sf32lb57_epd'):
         assert 'wifi_driver_init' not in symbols and 'tcpip_init' not in symbols
+    if project.name == 'hello_world':
         assert 'BSP_TP_PowerUp' not in symbols
     if project.name == 'sf32lb57_compat':
         assert ('CONFIG_TEST_RUNTIME_STRESS 1' in config) == stress

@@ -115,6 +115,8 @@ def check(app, log):
     if app == 'real_time_stats':
         samples = re.findall(r'\| spin\d+ \| (\d+) \| (\d+)%', log)
         return 'Real time stats obtained' in log and any(int(us) and 0 < int(pct) <= 100 for us, pct in samples)
+    if app == 'sf32lb57_epd_scan':
+        return re.search(r'Wi-Fi scan complete: [1-9]\d* APs, radio stopped', log)
     if app == 'scan':
         return re.search(r'Total APs scanned = [1-9]\d*,.*RSSI\s+-?\d+.*Channel\s+[1-9]', log, re.S)
     if app == 'station':
@@ -237,6 +239,7 @@ if __name__ == '__main__':
             'oneshot_read',
             'sdmmc',
             'scan',
+            'sf32lb57_epd_scan',
             'station',
             'http_request',
             'https_request',
