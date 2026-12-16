@@ -204,6 +204,7 @@ class Samples:
     def __init__(self):
         self.log = ''
         self.partial = ''
+        self.join_received = []
 
     def observe(self, chunk):
         self.log += chunk
@@ -214,7 +215,8 @@ class Samples:
                 r'(?:PASS|rejected|delta -?\d+ ms)'
                 r'|LAN WPA phase -?\d+ reason -?\d+'
                 r'|AIC STA join status -?\d+'
-                r'|STA (?:join failed round \d+ attempt \d+ state \d+|disconnected \(reason \d+\)'
+                r'|STA (?:join failed round (?P<cycle>\d+) attempt (?P<attempt>\d+) state \d+'
+                r'|disconnected \(reason \d+\)'
                 r'|(?:repeated disconnect|IPv4 timeout), restarting radio)'
                 r'|LAN cleanup \d+ before \d+ tasks \d+ after \d+ tasks \d+ wait \d+'
                 r'|LAN connect /stress/\d+/[12] attempt \d+ cause -?\d+ code -?\d+ flags -?\d+ errno -?\d+'
@@ -225,6 +227,11 @@ class Samples:
                 line,
             )
             if msg:
+                # A failed STA join may precede SNTP. Use host receive time
+                # for correlation with AP logs, never the raw UART line.
+                if msg['cycle'] is not None:
+                    utc = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+                    self.join_received.append([int(msg['cycle']), int(msg['attempt']), utc])
                 print(msg[0], flush=True)
             elif 'ESP_ERROR_CHECK failed' in line or ' abort!' in line:
                 print('Board assertion', flush=True)
@@ -274,6 +281,7 @@ class Samples:
             list(map(int, sample))
             for sample in re.findall(r'STA join failed round (\d+) attempt (\d+) state (\d+)', log)
         ]
+        result['join_received_utc'] = self.join_received
         result['disconnect_restarts'] = log.count('STA repeated disconnect, restarting radio')
         result['connect_errors'] = [
             list(map(int, item))
@@ -429,6 +437,7 @@ def report(path, result, rows):
             ('wpa_diagnostics', '接入阶段和断线原因（-1 表示无记录）'),
             ('aic_join_status', 'AIC 接入错误码'),
             ('join_failures', '接入失败（轮号、尝试、事件位）'),
+            ('join_received_utc', '主机收到接入失败日志（轮号、尝试、UTC）'),
             ('disconnect_restarts', '连续断线后重启无线'),
             ('ipv4_restarts', 'IPv4 超时后重启无线'),
             ('cleanup_samples', '延后回收采样（轮号、前后 SRAM 和任务数、等待毫秒）'),

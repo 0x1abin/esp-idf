@@ -8,6 +8,7 @@ import signal
 import socket
 import struct
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from io import StringIO
@@ -123,6 +124,16 @@ class Measurements(unittest.TestCase):
         self.assertEqual(report['wpa_diagnostics'], [[4, -1]])
         self.assertEqual(report['join_failures'], [[9, 2, 2]])
         self.assertEqual(report['disconnect_restarts'], 1)
+
+    def test_join_failure_timestamps_follow_complete_serial_lines(self):
+        sample = lan_test.Samples()
+        report = {}
+        with redirect_stdout(StringIO()), patch.object(lan_test.time, 'gmtime', return_value=time.gmtime(0)):
+            sample.observe('private-network STA join failed round 2 attempt ')
+            sample.observe('1 state 2\nSTA join failed round 2 attempt 2 state 2\n')
+        sample.assess(report, 3)
+        self.assertEqual(report['join_received_utc'], [[2, 1, '1970-01-01T00:00:00Z'], [2, 2, '1970-01-01T00:00:00Z']])
+        self.assertNotIn('private-network', json.dumps(report))
 
     def test_connect_attempt_diagnostics(self):
         failed = 'LAN connect /stress/3/1 attempt 1 cause 32769 code 0 flags 0 errno -1\n'
