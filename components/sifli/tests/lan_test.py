@@ -234,7 +234,9 @@ class Samples:
             if key in jobs or int(rc) or not 1 <= int(n) <= 3:
                 missing.append('GET')
             jobs[key] = (int(n), int(rc))
-        if set(jobs) != {(r, w) for r in ids for w in (1, 2)}:
+        expected = {(r, w) for r in ids for w in (1, 2)}
+        result['missing_workers'] = sorted(expected - set(jobs))
+        if set(jobs) != expected:
             missing.append('workers')
         result['failed_gets'] = sum(rc != 0 for n, rc in jobs.values())
         result['requests'] = len(jobs)
@@ -383,6 +385,7 @@ def report(path, result, rows):
             ('minimum_largest_block', '回收后最大连续块的最小值 (B)'),
             ('minimum_stack_free', '主任务与工作任务栈余量'),
             ('max_extra_sockets', '回收后额外 Socket'),
+            ('missing_workers', '缺失任务记录（轮号、任务号）'),
             ('lan_missing', '板端未通过项'),
             ('server_missing', '服务端记录不符项'),
         ]:

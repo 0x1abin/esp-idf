@@ -4,4 +4,4 @@
 
 bool lan_ready(void);
 void lan_prepare(unsigned round, const esp_netif_ip_info_t *ip);
-esp_err_t lan_worker(unsigned round, unsigned worker);
+esp_err_t lan_worker(unsigned round, unsigned worker, unsigned *attempts);

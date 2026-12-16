@@ -107,6 +107,12 @@ class Measurements(unittest.TestCase):
         self.assertTrue(all(len(row) == len(lan_test.FIELDS) for row in rows))
         return result
 
+    def test_missing_worker_is_not_a_success(self):
+        result = self.evaluate(self.log.replace('LAN GET 2 2', 'interrupted UART'))
+        self.assertEqual(result['status'], 'FAIL')
+        self.assertEqual(result['missing_workers'], [(2, 2)])
+        self.assertEqual(result['requests'], 5)
+
     def test_deferred_release_reported(self):
         result = self.evaluate(self.log + 'LAN cleanup 2 before 134368 tasks 35 after 146916 tasks 34 wait 100\n')
         self.assertEqual(result['cleanup_samples'], [[2, 134368, 35, 146916, 34, 100]])

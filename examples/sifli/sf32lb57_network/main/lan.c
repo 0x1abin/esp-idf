@@ -197,7 +197,7 @@ static esp_err_t stress_get(const char *path, bool *retry)
     return rc;
 }
 
-esp_err_t lan_worker(unsigned round, unsigned worker)
+esp_err_t lan_worker(unsigned round, unsigned worker, unsigned *attempts)
 {
     char path[32];
     snprintf(path, sizeof(path), "/stress/%u/%u", round, worker);
@@ -210,7 +210,7 @@ esp_err_t lan_worker(unsigned round, unsigned worker)
         attempt++;
         rc = stress_get(path, &retry);
     } while (retry && attempt < 3);
-    printf("LAN GET %u %u attempts %u result %d\n", round, worker, attempt, rc);
+    *attempts = attempt;
     return rc;
 }
 

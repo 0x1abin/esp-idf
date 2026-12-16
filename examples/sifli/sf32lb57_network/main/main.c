@@ -154,12 +154,16 @@ static esp_err_t checked_get(bool negative)
 
 #else
 static unsigned lan_round;
+static unsigned attempts[2];
+static esp_err_t results[2];
 #endif
 
 static void worker(void *arg)
 {
 #ifdef CONFIG_TEST_NETWORK_LAN
-    esp_err_t rc = lan_worker(lan_round, (uintptr_t)arg == WORKER2 ? 2 : 1);
+    unsigned slot = (uintptr_t)arg == WORKER2;
+    esp_err_t rc = lan_worker(lan_round, slot + 1, &attempts[slot]);
+    results[slot] = rc;
 #else
     esp_err_t rc = checked_get(false);
 #endif
@@ -375,6 +379,10 @@ void app_main(void)
             ESP_LOGI(tag, "LAN cleanup %u before %u tasks %u after %u tasks %u wait %u", round, initial,
                      threads, (unsigned)now, (unsigned)uxTaskGetNumberOfTasks(), waited);
         }
+        // The event group synchronizes both workers. Report from one task
+        // after radio teardown so concurrent UART writes cannot mix records.
+        for (unsigned i = 0; i < 2; i++)
+            ESP_LOGI(tag, "LAN GET %u %u attempts %u result %d", round, i + 1, attempts[i], results[i]);
 #endif
         ESP_LOGI(tag, "Cycle %u free SRAM %u PSRAM %u", round, (unsigned)now, (unsigned)ps);
         unsigned active = sockets_in_use(), main_free = uxTaskGetStackHighWaterMark(NULL);
