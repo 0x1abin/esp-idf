@@ -2,9 +2,17 @@
 
 * [English Version](./README.md)
 
-ESP-IDF 是乐鑫官方推出的物联网开发框架，支持 Windows、Linux 和 macOS 操作系统。
+## SF32LB57 兼容发行版
 
-本分支也支持 SiFli SF32LB57 HCPU。参见 [SF32LB57 快速开始、板级接线与兼容范围](components/sifli/README.md)。
+本分支基于 ESP-IDF release/v6.1 独立维护，为 SF32LB57GYD7N6 HCPU 增加 `sf32lb57` 目标。首个版本拟命名为 `v6.1-sifli.1`，与乐鑫官方发行版分开发布。
+
+[快速开始与兼容矩阵](components/sifli/README.md) · [发行与升级说明](components/sifli/RELEASE.md) · [V1.1 自检](examples/sifli/sf32lb57_epd) · [免凭据扫描](examples/sifli/sf32lb57_epd_scan) · [自研板模板](examples/sifli/sf32lb57_custom_board)
+
+在 macOS Apple Silicon 或 Linux x86_64 的 Git 检出目录运行 `./install.sh sf32lb57` 和 `source ./export.sh`。进入工程后执行 `idf.py set-target sf32lb57`，板型由工程组件决定。Windows 支持为实验性。
+
+## 上游 ESP-IDF
+
+ESP-IDF 是乐鑫官方推出的物联网开发框架，支持 Windows、Linux 和 macOS 操作系统。
 
 # ESP-IDF 版本支持期限
 

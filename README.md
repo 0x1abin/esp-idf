@@ -2,6 +2,16 @@
 
 * [中文版](./README_CN.md)
 
+## SF32LB57 compatibility distribution
+
+This fork adds the SF32LB57 GYD7N6 HCPU target to ESP-IDF release/v6.1. It is maintained separately from Espressif's official releases. The proposed first tag is `v6.1-sifli.1`.
+
+[Install and build](components/sifli/README_EN.md) · [Compatibility and release checks](components/sifli/RELEASE.md) · [V1.1 board self-test](examples/sifli/sf32lb57_epd) · [Wi-Fi scan](examples/sifli/sf32lb57_epd_scan) · [Custom PCB](examples/sifli/sf32lb57_custom_board)
+
+From a Git checkout on Apple Silicon macOS or x86_64 Linux, run `./install.sh sf32lb57`, then `source ./export.sh`. Use `idf.py set-target sf32lb57` in your project. Choose peripherals in the project's board component. Windows support is experimental.
+
+## Upstream ESP-IDF
+
 ESP-IDF is the development framework for Espressif SoCs supported on Windows, Linux and macOS.
 
 # ESP-IDF Release Support Schedule

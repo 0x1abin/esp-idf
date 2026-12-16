@@ -1,11 +1,15 @@
 # SF32LB57 HCPU 快速开始
 
+[English](README_EN.md) · [发行准备、升级与验收](RELEASE.md)
+
 本分支基于 ESP-IDF release/v6.1，目标名为 `sf32lb57`，默认使用通用 GYD7N6 最小启动配置。
 应用运行在 HCPU 上。V1.1 墨水屏板需要显式引入示例 BSP。烧录前请核对板型、NOR 和引脚。
 
 ## 安装和构建
 
-从仓库根目录运行。主机需要 Git、IDF 的 Python 环境依赖、CMake、Ninja 和 uv。
+请使用兼容分支的 Git 检出目录，解压源码包会缺少子模块信息。首批主机为 macOS Apple Silicon 和 Linux x86_64，Windows 为实验性。安装前需准备 Git、Python 3.10 以上版本（含 venv）、主机 C 编译器和系统 CA。Linux 可先运行 `sudo apt install git python3 python3-venv build-essential ca-certificates libusb-1.0-0`，macOS 可使用 Xcode Command Line Tools 和 Python 3.13。
+
+在仓库根目录执行以下命令。安装器按需准备 CMake、Ninja，自动下载并校验 uv 0.11.0。
 安装器为 SiFli 单独创建 Python 3.13 环境，使用 SDK 的锁文件安装 SCons 等工具。
 无需激活 SiFli SDK 自己的 export 脚本。
 
@@ -24,8 +28,21 @@ idf.py size
 切换已配置的工程用 `set-target`，它会更新工程配置并清理已有构建目录。需要两个工具链时可运行
 `./install.sh esp32s3,sf32lb57`。默认 ESP 工具安装不包含 SiFli。
 IDF 为此目标安装 ARM GNU GCC 14.2.1 和 sftool 0.2.5，SDK 子模块固定在
-`08a1178d01e1e79b8d6ca6ca655bca5f5d87d1d2`，私有仓库需相应的 Git 读取权限。
+`08a1178d01e1e79b8d6ca6ca655bca5f5d87d1d2`。安装器同时检查 SDK 的 Bluetooth 和 SiliconSchema 子模块及 IDF 的 mbedTLS。无需预装 uv 或手工初始化整个仓库。
 调试自定义环境时可指定 `SIFLI_PYTHON` 为装有 SDK 锁定依赖的 Python 可执行文件。
+
+### 创建工程或选择示例
+
+在仓库外的可写目录执行 `idf.py create-project my_app`，C++ 工程用 `idf.py create-project my_app --cpp`。进入新目录后运行 `idf.py set-target sf32lb57` 和 `idf.py build`。空工程的配置摘要应只有 `core`。构建日志会显示架构、板级组件路径、SDK 目录、功能和镜像剩余容量。
+
+| 使用场景 | 工程目录 |
+| --- | --- |
+| 通用封装 | [hello_world](../../examples/get-started/hello_world) |
+| V1.1 上电自检 | [sf32lb57_epd](../../examples/sifli/sf32lb57_epd)，探测 FT5446 并采样 VBAT |
+| V1.1 无线检查 | [sf32lb57_epd_scan](../../examples/sifli/sf32lb57_epd_scan)，仅显示扫描数量并关闭模组 |
+| 自研 GYD7N6 板 | [sf32lb57_custom_board](../../examples/sifli/sf32lb57_custom_board)，复用封装启动配置 |
+
+V1.1 自检和扫描都无需测试卡、Wi-Fi 密码或局域网服务。在对应目录使用相同的 `set-target` 和 `build` 命令。
 
 ## 备份与烧录
 
@@ -97,11 +114,14 @@ grep CONFIG_SIFLI_BOARD sdkconfig
    缺少移植的组件会在配置或编译时报告。使用 SiFli 原生头文件需声明 `sifli_sdk`，
    建议将原生 HAL 与 IDF 接口放在不同的翻译单元，避免宏重名或同时操作同一设备。
 2. 平台从最终解析的 `sifli_board` 取板级目录，按依赖选择
-   [profiles](profiles) 中的 core、radio、net、tf 和 adc 配置。SCons 在
+   [profiles](profiles) 中的 core、radio、net、httpd、tf 和 adc 配置。SCons 在
    `build/sifli/<配置摘要>/` 生成 SDK 对象、参数和链接脚本。CMake 链接应用 ELF 一次，
    SDK 生成引导镜像、FTAB 和 `build_<板型>/sftool_param.json`。顶层保留应用 ELF 和 bin。
-   `idf.py fullclean` 清理所有组合。
-3. 增加板型时复制通用组件到工程的 `components/sifli_board`，在 Kconfig 中设置唯一
+   [SDK 桥接接口 v1](project/sdk_v1.py) 将对象、库、链接脚本和参数摘要写入 `platform.json`。
+   [bridge.py](bridge.py) 在链接前核对接口版本、板名、功能和响应文件散列。依赖内容变化时更新
+   `platform.sha256`，空构建保留原 ELF。切换组件或配置会隔离构建目录，`idf.py fullclean` 清理所有组合。
+3. 只改变外围设备时可复制[自研板模板](../../examples/sifli/sf32lb57_custom_board)，沿用通用封装启动目录。
+   如需定制引脚复用或 SDK 配置，复制通用组件到工程的 `components/sifli_board`，在 Kconfig 中设置唯一
    `SIFLI_BOARD`，按 SDK 规则提供 `board/<板名>/hcpu` 与 `board/<板名>_hcpu`。
    保留物理分区边界，修改引脚复用、`sifli_board()`、`sifli_board_init()` 和可选的
    `radio.conf`。每个插槽应列出实际占用的所有引脚和电源回调。没有接线时保留空插槽。
@@ -154,13 +174,21 @@ TLS 1.2 和 1.3 都启用，esp-tls 处理握手后的会话票据。mbedTLS 从
 
 ESP 专属寄存器、汇编、预编译库、双核调度和硬件加密需单独移植。BLE、MQTT、OTA、I²S、USB、显示框架和深度低功耗未纳入本阶段。
 
+## 常见问题
+
+- 无法下载安装包时检查代理、磁盘空间、GitHub 和 PyPI 连通性后再次运行 `./install.sh sf32lb57`。若仅乐鑫下载站不可达，见[发行说明中的镜像用法](RELEASE.md)。请保留证书和哈希校验。
+- SDK 提交不匹配时先保存子模块改动，按安装器提示切回当前 Git 记录的版本。不要使用 `git submodule update --remote`。
+- 配置中缺少可选组件时检查当前组件的 `REQUIRES` 或 `PRIV_REQUIRES`。板型来源异常时检查工程同名组件和 `EXTRA_COMPONENT_DIRS`，重新运行 `idf.py fullclean build`。
+- 缺少 `radio.conf` 的提示表示工程未提供完整的模组配置。通用固件可以链接，`esp_wifi_init()` 会返回 `ESP_ERR_INVALID_STATE`，保持模组断电。请按实际 PCB 配置，避免在自研板上直接套用 V1.1 接线。
+- 无串口输出时核对 UART1、端口身份、访问权限及 1000000 8N1，关闭占用串口的程序。
+
 ## 回归
 
 网络功能以[局域网与 TF 卡综合测试](../../examples/sifli/sf32lb57_network/README.md)为验收依据。
 Mac 临时提供 DNS、SNTP、HTTP(S)、WebSocket、TCP 和 UDP 服务。Mac 与开发板需同一子网且能直接互通。
 原版网络协议示例保持免改编译，公网访问只用于手工诊断，公网超时或第三方服务 403 不影响局域网判定。
 
-[2026-12-16 局域网实测记录](tests/board-report-20261216.md)列出协议、资源及构建结果。百轮测试缺少两条板端任务记录，修复后仍需完整复测。
+[本次发行验收记录](tests/release-report-20261216.md)列出双主机安装、工程回归和局域网复测结果。[早期局域网记录](tests/board-report-20261216.md)保留了串口缺失两条任务记录时的原始判断。
 
 [2026-12-15 V1.1 真机报告](tests/board-report-20261215.md)记录了双路 HTTPS 和 TF 百轮测试、HTTP 握手超时诊断、构建矩阵及待验证项。
 
@@ -169,11 +197,16 @@ Mac 临时提供 DNS、SNTP、HTTP(S)、WebSocket、TCP 和 UDP 服务。Mac 与
 
 ```sh
 python -m unittest discover -s components/sifli/tests -p 'test_*.py'
-python components/sifli/tests/build.py --extended
+python components/sifli/tests/external.py
+python components/sifli/tests/external.py --v2
+python components/sifli/tests/build.py --extended --esp32s3
 python components/sifli/tests/build.py --v2 --extended --esp32s3
 python components/sifli/tests/build.py --stress --esp32s3 --only sf32lb57_compat sf32lb57_network
 python components/sifli/tests/build.py --sta-only --only sf32lb57_network
 ```
+
+`external.py` 在仓库外运行标准 CLI，检查 C/C++ 模板、注册表中的 `espressif/json_parser` 2.1.0 和公共 API 工程。
+公共 API 工程让 ARM 编译器核对上游声明与适配头文件的类型，覆盖 GPIO、UART、SPI、I²C、Wi-Fi 和 netif 的 16 个常用函数。
 
 可用 `--only scan station https_request` 缩小范围。构建矩阵检查架构、入口、镜像大小、BSP 选择、
 无线符号与基础工程裁剪，并在综合工程检查增量构建和可选的 ESP32-S3 切换。
@@ -189,6 +222,7 @@ python components/sifli/tests/build.py --sta-only --only sf32lb57_network
 | sdmmc、scan、station | 专用卡挂载和写读、真实 AP 列表、STA 取得 IPv4 及断线恢复 |
 | http_request、https_request、esp_http_client | 原版编译回归。板上使用局域网综合工程验证 DNS、Socket、校时、证书以及完整 HTTP 请求序列 |
 | [sf32lb57_http](../../tools/test_apps/system/sf32lb57_http) | 板内 HTTP 重定向、WebSocket 握手和回显、服务器停止，全程无需 AP |
+| [sf32lb57_epd_scan](../../examples/sifli/sf32lb57_epd_scan) | 发现至少一个 AP 后释放扫描记录并关闭模组 |
 | [sf32lb57_epd](../../examples/sifli/sf32lb57_epd)、[sf32lb57_network](../../examples/sifli/sf32lb57_network) | 参考板接线检查、错误证书、并发 HTTPS 与文件读写、断电重连和堆变化 |
 
 ### V1.1 局域网验收
@@ -201,6 +235,7 @@ python components/sifli/tests/lan_test.py --port "$ESPPORT" --serial-number "$SE
     --dedicated-tf --rounds 100 --report-dir "$REPORT_DIR"
 ```
 
+压力请求仅在 DNS 解析、连接或超时出错且没有 TLS 库错误及证书校验标志时重试，总计最多三次。不会重试证书错误。报告分开列出无线重连、AIC 返回值和 HTTPS 建连错误码。
 以 `lan_test.py` 的板端和服务端联合结果为准。仅串口记录不足以验证请求次数、长连接复用和上传内容。
 
 ### V1.1 串口自动回归
