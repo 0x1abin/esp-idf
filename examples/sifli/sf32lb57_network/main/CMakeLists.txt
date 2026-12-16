@@ -1,4 +1,22 @@
-set(certs "$ENV{IDF_PATH}/examples/protocols/https_request/main")
-idf_component_register(SRCS main.c
-    PRIV_REQUIRES esp_wifi esp_netif esp_http_client esp-tls esp_driver_spi fatfs esp_event mbedtls lwip
-    EMBED_TXTFILES "${certs}/server_root_cert.pem" "${certs}/local_server_cert.pem")
+set(sources main.c)
+set(roots)
+if(CONFIG_TEST_NETWORK_LAN)
+    list(APPEND sources lan.c)
+    if(CONFIG_TEST_LAN_CA)
+        configure_file("${CONFIG_TEST_LAN_CA}" "${CMAKE_CURRENT_BINARY_DIR}/lan_root.pem" COPYONLY)
+        list(APPEND roots "${CMAKE_CURRENT_BINARY_DIR}/lan_root.pem")
+    endif()
+else()
+    set(certs "$ENV{IDF_PATH}/examples/protocols/https_request/main")
+    list(APPEND roots "${certs}/server_root_cert.pem" "${certs}/local_server_cert.pem")
+endif()
+idf_component_register(SRCS ${sources}
+    PRIV_REQUIRES esp_timer esp_wifi esp_netif esp_http_client esp-tls esp_driver_spi fatfs esp_event mbedtls lwip
+    EMBED_TXTFILES ${roots})
+if(CONFIG_TEST_NETWORK_LAN)
+    if(CONFIG_TEST_LAN_CA)
+        target_compile_definitions(${COMPONENT_LIB} PRIVATE LAN_HAS_ROOT)
+    endif()
+    # Route only this test app's DNS and SNTP packets to the fixture ports.
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=udp_sendto,--wrap=lwip_getaddrinfo")
+endif()

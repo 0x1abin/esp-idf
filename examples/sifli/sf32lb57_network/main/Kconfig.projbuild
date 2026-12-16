@@ -9,15 +9,50 @@ menu "EPD network and TF card test"
         int "Power cycles"
         range 3 500
         default 3
+    choice TEST_NETWORK_MODE
+        prompt "Network test mode"
+        default TEST_NETWORK_LAN
+
+    config TEST_NETWORK_LAN
+        bool "Full LAN acceptance"
+    config TEST_NETWORK_PUBLIC
+        bool "Manual public internet diagnostics"
     config TEST_NETWORK_LOCAL_ONLY
         bool "Test radio, DHCP and TF without external servers"
-        default n
         help
             Keep the STA and storage checks on every power cycle, but skip
             SNTP and HTTPS. The UART reports this mode separately.
+    endchoice
+    if TEST_NETWORK_LAN
+    config TEST_LAN_IP
+        string "LAN fixture IPv4"
+        default ""
+    config TEST_LAN_DOMAIN
+        string "LAN fixture domain"
+        default "sf32lb57.test"
+    config TEST_LAN_CA
+        string "Absolute path to fixture CA PEM"
+        default ""
+    config TEST_LAN_DNS_PORT
+        int "LAN DNS port"
+        range 1 65535
+        default 53
+    config TEST_LAN_NTP_PORT
+        int "LAN time server port"
+        range 1 65535
+        default 123
+    config TEST_LAN_HTTP_PORT
+        int "LAN HTTP port"
+        range 1 65535
+        default 18080
+    config TEST_LAN_HTTPS_PORT
+        int "LAN HTTPS port"
+        range 1 65535
+        default 18443
+    endif
     config TEST_NETWORK_HTTP_PROBE
         bool "Check HTTP HEAD and an HTTP to HTTPS redirect"
-        depends on !TEST_NETWORK_LOCAL_ONLY
+        depends on TEST_NETWORK_PUBLIC
         default n
         help
             Check the HEAD response and follow the server's own redirect to

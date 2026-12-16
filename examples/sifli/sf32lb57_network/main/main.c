@@ -22,8 +22,12 @@
 #include <unistd.h>
 #include <string.h>
 
+#ifdef CONFIG_TEST_NETWORK_LAN
+#include "lan.h"
+#else
 extern const char ca[] asm("_binary_server_root_cert_pem_start");
 extern const char wrong_ca[] asm("_binary_local_server_cert_pem_start");
+#endif
 static const char *tag = "epd_test";
 static EventGroupHandle_t events;
 enum { UP = 1, DOWN = 2, WORKER1 = 4, WORKER2 = 8, FAILED = 16, STOPPED = 32 };
@@ -60,6 +64,7 @@ static void state(void *arg, esp_event_base_t base, int32_t id, void *data)
         xEventGroupSetBits(events, STOPPED);
 }
 
+#ifndef CONFIG_TEST_NETWORK_LAN
 #define CHECK_URL "https://www.howsmyssl.com/a/check"
 #ifdef CONFIG_TEST_NETWORK_HTTP_PROBE
 struct redirect_check {
@@ -147,9 +152,17 @@ static esp_err_t checked_get(bool negative)
     return rc;
 }
 
+#else
+static unsigned lan_round;
+#endif
+
 static void worker(void *arg)
 {
+#ifdef CONFIG_TEST_NETWORK_LAN
+    esp_err_t rc = lan_worker(lan_round, (uintptr_t)arg == WORKER2 ? 2 : 1);
+#else
     esp_err_t rc = checked_get(false);
+#endif
     stack_free[(uintptr_t)arg == WORKER2] = uxTaskGetStackHighWaterMark(NULL);
     xEventGroupSetBits(events, (uintptr_t)arg | (rc ? FAILED : 0));
     vTaskDelete(NULL);
@@ -226,6 +239,16 @@ static bool cycle(unsigned round, bool https)
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));
     ESP_ERROR_CHECK(esp_wifi_start());
+#ifdef CONFIG_TEST_NETWORK_LAN
+    if (round == 1) {
+        uint16_t count = 0;
+        ESP_ERROR_CHECK(esp_wifi_scan_start(NULL, true));
+        ESP_ERROR_CHECK(esp_wifi_scan_get_ap_num(&count));
+        ESP_ERROR_CHECK(esp_wifi_clear_ap_list());
+        ESP_ERROR_CHECK(count ? ESP_OK : ESP_FAIL);
+        ESP_LOGI(tag, "LAN scan PASS");
+    }
+#endif
     // The join worker must be idle before a second connection is started.
     // On an IPv4 timeout stop the radio first, including its DHCP client.
     for (unsigned attempt = 1; ; ++attempt) {
@@ -249,6 +272,10 @@ static bool cycle(unsigned round, bool https)
     esp_netif_ip_info_t ip;
     ESP_ERROR_CHECK(esp_netif_get_ip_info(esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"), &ip));
     ESP_ERROR_CHECK(ip.ip.addr != 0 ? ESP_OK : ESP_ERR_INVALID_STATE);
+#ifdef CONFIG_TEST_NETWORK_LAN
+    lan_round = round;
+    lan_prepare(round, &ip);
+#else
     if (https && round == 1) {
         esp_sntp_config_t time = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
 #if CONFIG_LWIP_SNTP_MAX_SERVERS > 1
@@ -265,6 +292,7 @@ static bool cycle(unsigned round, bool https)
         ESP_ERROR_CHECK(probe_http(false));
 #endif
     }
+#endif
     sdmmc_card_t *card = mount_card();
     spi_bus_config_t pins = {
         .sclk_io_num = 47, .mosi_io_num = 48, .miso_io_num = 49, .quadwp_io_num = -1, .quadhd_io_num = -1};
@@ -301,6 +329,12 @@ void app_main(void)
         ESP_LOGE(tag, "Configure a test AP in menuconfig");
         return;
     }
+#ifdef CONFIG_TEST_NETWORK_LAN
+    if (!lan_ready()) {
+        ESP_LOGE(tag, "Run lan_test.py to configure the local fixture and trust root");
+        return;
+    }
+#endif
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     events = xEventGroupCreate();
@@ -330,6 +364,9 @@ void app_main(void)
                  (unsigned)esp_get_minimum_free_heap_size(),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
                  main_free, stack_free[0], stack_free[1], active, sockets);
+#ifdef CONFIG_TEST_NETWORK_LAN
+        ESP_ERROR_CHECK(esp_get_minimum_free_heap_size() >= 24 * 1024 ? ESP_OK : ESP_ERR_NO_MEM);
+#endif
         ESP_ERROR_CHECK(active == sockets ? ESP_OK : ESP_ERR_INVALID_STATE);
         ESP_ERROR_CHECK(main_free >= 1024 && (!https || (stack_free[0] >= 1024 && stack_free[1] >= 1024))
                             ? ESP_OK : ESP_ERR_NO_MEM);
