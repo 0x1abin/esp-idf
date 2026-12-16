@@ -80,4 +80,5 @@ ESP registers, architecture-specific assembly, precompiled ESP objects and dual-
 - Mismatched SDK. Save local submodule changes and follow the exact Git command printed by the installer. Avoid `git submodule update --remote`.
 - Unexpected components. Check dependencies and the selected BSP path, then run `idf.py fullclean build`. Clear an old `EXTRA_COMPONENT_DIRS` cache entry with `idf.py -DEXTRA_COMPONENT_DIRS= reconfigure`.
 - A missing `radio.conf` warning means the selected BSP lacks radio configuration. A generic Wi-Fi project links but `esp_wifi_init()` returns `ESP_ERR_INVALID_STATE` before power-up. Supply the correct slot and callbacks for the board.
+- For default fast scans with an SSID and a passphrase of at least eight bytes, AIC selects the AP. The adapter checks the negotiated WPA2/WPA3 Personal status and BSSID before publishing the connection. Explicit BSSID, channel, RSSI or authentication requirements use the filtered scan path. The application controls retries in both cases.
 - No UART output. Check device identity, permissions, UART1 wiring and baud rate. Close other serial monitors.
