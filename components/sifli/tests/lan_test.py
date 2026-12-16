@@ -211,6 +211,7 @@ class Samples:
             msg = re.search(
                 r'(?:LAN (?:scan|echo|DNS|WebSocket|errors|hostname|expired|HTTP \d+|clock|refusal) '
                 r'(?:PASS|rejected|delta -?\d+ ms)'
+                r'|LAN WPA phase -?\d+ reason -?\d+'
                 r'|AIC STA join status -?\d+'
                 r'|STA (?:join failed round \d+ attempt \d+ state \d+|disconnected \(reason \d+\)'
                 r'|(?:repeated disconnect|IPv4 timeout), restarting radio)'
@@ -264,6 +265,9 @@ class Samples:
         if jobs:
             result['first_success_pct'] = round(100 * result['first_success'] / len(jobs), 2)
         result['tcp_retries'] = sum(n - 1 for n, rc in jobs.values())
+        result['wpa_diagnostics'] = [
+            list(map(int, pair)) for pair in re.findall(r'LAN WPA phase (-?\d+) reason (-?\d+)', log)
+        ]
         result['aic_join_status'] = list(map(int, re.findall(r'AIC STA join status (-?\d+)', log)))
         result['join_failures'] = [
             list(map(int, sample))
@@ -418,6 +422,7 @@ def report(path, result, rows):
             ('connect_errors', '建连错误（轮号、任务、尝试、TLS 原因、错误码、证书标志、errno）'),
             ('failed_gets', '失败 GET 数'),
             ('sta_retries', '无线重试'),
+            ('wpa_diagnostics', '接入阶段和断线原因（-1 表示无记录）'),
             ('aic_join_status', 'AIC 接入错误码'),
             ('join_failures', '接入失败（轮号、尝试、事件位）'),
             ('disconnect_restarts', '连续断线后重启无线'),

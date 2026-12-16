@@ -18,6 +18,40 @@
 #include <sys/time.h>
 #include <unistd.h>
 
+#if CONFIG_SIFLI_WIFI_MODULE_AIC8800D40N
+// Diagnostic hook from the pinned AIC wifi_api.h. The standalone fixture
+// owns this callback only while a join is pending. No AP data is captured.
+extern void aic_wifi_wpa_state_notify_cb_set(void (*notify)(int, int, int));
+static int join_phase, disconnect_reason;
+
+static void observe_wpa(int previous, int next, int reason)
+{
+    // The vendor only defines the reason on entry into DISCONNECTED.
+    __atomic_store_n(&join_phase, next ? next : previous, __ATOMIC_RELAXED);
+    if (!next)
+        __atomic_store_n(&disconnect_reason, reason, __ATOMIC_RELAXED);
+}
+#endif
+
+void lan_watch_join(void)
+{
+#if CONFIG_SIFLI_WIFI_MODULE_AIC8800D40N
+    __atomic_store_n(&join_phase, -1, __ATOMIC_RELAXED);
+    __atomic_store_n(&disconnect_reason, -1, __ATOMIC_RELAXED);
+    aic_wifi_wpa_state_notify_cb_set(observe_wpa);
+#endif
+}
+
+void lan_finish_join(bool connected)
+{
+#if CONFIG_SIFLI_WIFI_MODULE_AIC8800D40N
+    aic_wifi_wpa_state_notify_cb_set(NULL);
+    if (!connected)
+        printf("LAN WPA phase %d reason %d\n", __atomic_load_n(&join_phase, __ATOMIC_RELAXED),
+               __atomic_load_n(&disconnect_reason, __ATOMIC_RELAXED));
+#endif
+}
+
 #define STR_(x) #x
 #define STR(x) STR_(x)
 #define HOST CONFIG_TEST_LAN_DOMAIN

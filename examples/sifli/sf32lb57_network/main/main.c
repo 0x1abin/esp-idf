@@ -257,14 +257,20 @@ static bool cycle(unsigned round, bool https)
     // On an IPv4 timeout stop the radio first, including its DHCP client.
     for (unsigned attempt = 1; ; ++attempt) {
         xEventGroupClearBits(events, UP | DOWN);
+#ifdef CONFIG_TEST_NETWORK_LAN
+        lan_watch_join();
+#endif
         ESP_ERROR_CHECK(esp_wifi_connect());
         EventBits_t state = xEventGroupWaitBits(events, UP | DOWN, pdFALSE, pdFALSE, pdMS_TO_TICKS(60000));
+#ifdef CONFIG_TEST_NETWORK_LAN
+        lan_finish_join(state == UP);
+#endif
         if (state == UP)
             break;
         ESP_LOGW(tag, "STA join failed round %u attempt %u state %u", round, attempt, (unsigned)state);
         if (attempt >= 3)
             ESP_ERROR_CHECK(ESP_FAIL);
-        // Give a failed scan one immediate retry. Before the last attempt
+        // Give a failed scan one retry. Before the last attempt
         // re-enumerate the radio, even if the driver reported a disconnect.
         if (!(state & DOWN) || attempt == 2) {
             if (state & DOWN)
@@ -274,10 +280,14 @@ static bool cycle(unsigned round, bool https)
             ESP_ERROR_CHECK(esp_wifi_stop());
             ESP_ERROR_CHECK((xEventGroupWaitBits(events, STOPPED, pdTRUE, pdTRUE, pdMS_TO_TICKS(5000)) & STOPPED)
                                 ? ESP_OK : ESP_ERR_TIMEOUT);
+            // Back off with both rails off. Do not re-enumerate immediately
+            // after repeated failed associations on the same BSS.
+            vTaskDelay(pdMS_TO_TICKS(attempt == 1 ? 3000 : 15000));
             ESP_ERROR_CHECK(esp_wifi_start());
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(3000));
         }
         ESP_LOGW(tag, "Retrying STA join");
-        vTaskDelay(pdMS_TO_TICKS(attempt == 1 ? 1000 : 4000));
     }
     esp_netif_ip_info_t ip;
     ESP_ERROR_CHECK(esp_netif_get_ip_info(esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"), &ip));

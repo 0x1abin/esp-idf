@@ -114,11 +114,13 @@ class Measurements(unittest.TestCase):
         with redirect_stdout(StringIO()) as console:
             sample.observe('private-network AIC STA join sta')
             sample.observe('tus -7\nSTA join failed round 9 attempt 2 state 2\n')
+            sample.observe('LAN WPA phase 4 reason -1\n')
             sample.observe('STA repeated disconnect, restarting radio\n')
         sample.assess(report, 9)
         self.assertNotIn('private-network', console.getvalue())
         self.assertIn('AIC STA join status -7', console.getvalue())
         self.assertEqual(report['aic_join_status'], [-7])
+        self.assertEqual(report['wpa_diagnostics'], [[4, -1]])
         self.assertEqual(report['join_failures'], [[9, 2, 2]])
         self.assertEqual(report['disconnect_restarts'], 1)
 
