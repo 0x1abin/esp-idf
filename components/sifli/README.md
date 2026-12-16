@@ -5,15 +5,21 @@
 本分支基于 ESP-IDF release/v6.1，目标名为 `sf32lb57`，默认使用通用 GYD7N6 最小启动配置。
 应用运行在 HCPU 上。V1.1 墨水屏板需要显式引入示例 BSP。烧录前请核对板型、NOR 和引脚。
 
+**外接 Wi-Fi 已知限制**
+
+AIC8800D40-N 偶发关联失败（`-7`）或关联后 DHCP 等待超时。详见[单 AP 与多 AP 对照](tests/release-report-20261216.md#单-ap-与多-ap-对照)。
+
 ## 安装和构建
 
 请使用兼容分支的 Git 检出目录，解压源码包会缺少子模块信息。首批主机为 macOS Apple Silicon 和 Linux x86_64，Windows 为实验性。安装前需准备 Git、Python 3.10 以上版本（含 venv）、主机 C 编译器和系统 CA。Linux 可先运行 `sudo apt install git python3 python3-venv build-essential ca-certificates libusb-1.0-0`，macOS 可使用 Xcode Command Line Tools 和 Python 3.13。
 
-在仓库根目录执行以下命令。安装器按需准备 CMake、Ninja，自动下载并校验 uv 0.11.0。
+首次使用时克隆兼容分支。已有此分支的用户可在仓库根目录从安装步骤开始。安装器按需准备 CMake、Ninja，自动下载并校验 uv 0.11.0。
 安装器为 SiFli 单独创建 Python 3.13 环境，使用 SDK 的锁文件安装 SCons 等工具。
 无需激活 SiFli SDK 自己的 export 脚本。
 
 ```sh
+git clone --branch codex/sf32lb57 --single-branch https://github.com/0x1abin/esp-idf.git
+cd esp-idf
 ./install.sh sf32lb57
 source ./export.sh
 idf.py --list-targets
@@ -107,6 +113,10 @@ grep CONFIG_SIFLI_BOARD sdkconfig
 对于带真实接线的工程，烧录前应核对配置和板型。
 
 ## 构建和移植
+
+应用保留 `app_main()` 和 IDF 组件依赖。CMake 负责应用编译与最终链接，SCons 提供 SiFli SDK 和启动镜像。
+运行时由 RT-Thread 调度，FreeRTOS 兼容层转接任务与同步接口。GPIO、SPI、I²C 等驱动使用 SiFli HAL 或
+RT-Thread 设备接口。外设接线和电源由应用的 `sifli_board` 提供。可从[免凭据扫描示例](../../examples/sifli/sf32lb57_epd_scan)查看如何复用 V1.1 BSP。
 
 1. IDF CMake v1/v2 解析工程、额外目录、托管组件和内置组件。SF32LB57 的内置组件集合由
    [platform.cmake](platform.cmake) 提供。两套构建系统共用基础组件列表和隐式依赖筛选规则。

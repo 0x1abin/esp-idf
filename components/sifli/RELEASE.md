@@ -29,15 +29,18 @@ Applications select one chip and provide a project-local board. V1.1 has separat
 
 ## 安装与升级 / Install and upgrade
 
-使用兼容发行版 Git 仓库。发布后再将 `RELEASE_URL` 和 `RELEASE_REF` 设置为真实仓库和已核验标签。当前可从本分支检出目录直接运行最后两行。升级前保存工程配置、子模块改动和设备完整 NOR 备份。切换分支后重新运行安装脚本，另开终端加载环境。确认原工程中板级组件来源，执行 `idf.py fullclean`，再选目标并构建。切回旧版完整墨水屏固件可能覆盖新增 NVS。
+源码开发分支为 `0x1abin/esp-idf` 的 `codex/sf32lb57`。已有此分支的用户可从安装步骤开始。升级前保存工程配置、子模块改动和设备完整 NOR 备份。切换分支后重新运行安装脚本，另开终端加载环境。确认原工程中板级组件来源，执行 `idf.py fullclean`，再选目标并构建。切回旧版完整墨水屏固件可能覆盖新增 NVS。
 
-Once published, use the verified repository and tag. For a local checkout, start with the installer. Preserve configuration, submodule edits and a full device backup before upgrading. Reinstall from the new checkout, export in a fresh shell, check the board override, run `idf.py fullclean` and select the target again. Older full EPD firmware can overwrite NVS.
+Use the development branch below. For an existing checkout of this branch, start with the installer. Preserve configuration, submodule edits and a full device backup before upgrading. Reinstall from the new checkout, export in a fresh shell, check the board override, run `idf.py fullclean` and select the target again. Older full EPD firmware can overwrite NVS.
 
 ```sh
-git clone --branch "$RELEASE_REF" --single-branch "$RELEASE_URL" esp-idf-sifli
-cd esp-idf-sifli
+git clone --branch codex/sf32lb57 --single-branch https://github.com/0x1abin/esp-idf.git
+cd esp-idf
 ./install.sh sf32lb57
 source ./export.sh
+cd examples/get-started/hello_world
+idf.py set-target sf32lb57
+idf.py build
 ```
 
 如乐鑫主下载站返回 503，可在单次安装中使用下列地址。它只改变下载前缀，不关闭 TLS 或校验。GitHub 和 PyPI 仍需可达。
@@ -47,6 +50,12 @@ If the primary IDF endpoint is unavailable, try the alternate IDF host for one i
 ```sh
 IDF_MIRROR_PREFIX_MAP='https://dl.espressif.com/,https://dl.espressif.cn/' ./install.sh sf32lb57
 ```
+
+## Wi-Fi
+
+**暂缓排查。** 外接 AIC8800D40-N 偶发返回 `-7`，也观察到关联成功后 DHCP 停留在 `SELECTING`。两类问题的根因仍未确认。见[单 AP 与多 AP 对照](tests/release-report-20261216.md#单-ap-与多-ap-对照)。
+
+Investigation is on hold. The external AIC8800D40-N occasionally returns `-7` during association. A separate timeout occurred after association while DHCP was in `SELECTING`. The single-AP preflight recovered after a radio restart. The subsequent 10 single-AP cycles and the latest 20 multi-AP cycles passed on the first attempt. The root causes remain open.
 
 ## 发行前检查 / Release gates
 

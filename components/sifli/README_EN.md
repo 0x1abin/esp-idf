@@ -4,11 +4,17 @@
 
 This independently maintained compatibility distribution targets the Cortex-M33 HCPU of the SF32LB57GYD7N6 with 16 MiB NOR, 16 MiB PSRAM and UART1. Board selection belongs in the application. The first host targets are Apple Silicon macOS and x86_64 Linux. Windows is experimental.
 
+**External Wi-Fi limitations**
+
+The AIC8800D40-N can fail to associate (`-7`) or time out waiting for DHCP after association. See the [test summary](RELEASE.md#wi-fi).
+
 ## Install and build
 
-Start in a Git checkout of this fork. An archive without Git metadata cannot supply the pinned submodules. Install Git, host Python 3.10 or later with venv, system CA certificates and a host compiler. On macOS use Xcode Command Line Tools and Python 3.13. On Ubuntu install `git python3 python3-venv build-essential ca-certificates libusb-1.0-0`.
+Clone the compatibility branch or start at the install step from an existing checkout. An archive without Git metadata cannot supply the pinned submodules. Install Git, host Python 3.10 or later with venv, system CA certificates and a host compiler. On macOS use Xcode Command Line Tools and Python 3.13. On Ubuntu install `git python3 python3-venv build-essential ca-certificates libusb-1.0-0`.
 
 ```sh
+git clone --branch codex/sf32lb57 --single-branch https://github.com/0x1abin/esp-idf.git
+cd esp-idf
 ./install.sh sf32lb57
 source ./export.sh
 idf.py --list-targets
@@ -55,6 +61,8 @@ wc -c "$BACKUP"
 Confirm exactly 16,777,216 bytes before running `idf.py -p "$PORT" flash monitor`. Exit with Ctrl+]. Flashing writes and verifies FTAB at `0x12000000`, the bootloader at `0x12010000` and the application at `0x12020000`. The application limit is `0x3B2000` bytes. NVS occupies 24 KiB at `0x123D2000`. Data starting at `0x123D8000` is reserved. Older full EPD images can overwrite NVS. Preserve any data before migrating.
 
 ## Architecture
+
+Applications keep `app_main()` and their IDF component dependencies. GPIO, SPI and I²C use SiFli HAL or RT-Thread device APIs. The [scan example](../../examples/sifli/sf32lb57_epd_scan) shows how to reuse the V1.1 board component without storing credentials.
 
 1. CMake v1 and v2 resolve the project, extra directories, managed dependencies and available IDF components. [Shared dependency rules](platform.cmake) omit optional SDK features from implicit roots. Declare `REQUIRES` or `PRIV_REQUIRES` for Wi-Fi, networking, storage and ADC. Use `sifli_sdk` explicitly for native code.
 2. The selected `sifli_board` supplies external device slots and callbacks. A descriptor-only board can reuse package startup. The generic configuration leaves the external rails untouched. Wi-Fi Remote uses a CUSTOM AIC8800D40-N backend. `SOC_WIFI_SUPPORTED` stays unset.

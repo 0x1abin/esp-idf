@@ -1,6 +1,6 @@
 # SF32LB57 V1.1 板级回归报告
 
-2026-12-15 · ESP-IDF release/v6.1 · 本地分支 `codex/sf32lb57` · 代码版本 `e8fad4c6b4c`
+2026-12-15 · ESP-IDF release/v6.1 · 本地分支 `codex/sf32lb57` · 代码版本 `28353b47e98`
 
 测试板为 SF32LB57GYD7N6 墨水屏 V1.1，使用 AIC8800D40-N、UART1 和专用 FAT32 TF 卡。SiFli-SDK 固定在 `08a1178d01e1e79b8d6ca6ca655bca5f5d87d1d2`。从通用启动到示例 BSP 均使用同一个芯片 target。
 

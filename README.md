@@ -8,7 +8,19 @@ This fork adds the SF32LB57 GYD7N6 HCPU target to ESP-IDF release/v6.1. It is ma
 
 [Install and build](components/sifli/README_EN.md) · [Compatibility and release checks](components/sifli/RELEASE.md) · [V1.1 board self-test](examples/sifli/sf32lb57_epd) · [Wi-Fi scan](examples/sifli/sf32lb57_epd_scan) · [Custom PCB](examples/sifli/sf32lb57_custom_board)
 
-From a Git checkout on Apple Silicon macOS or x86_64 Linux, run `./install.sh sf32lb57`, then `source ./export.sh`. Use `idf.py set-target sf32lb57` in your project. Choose peripherals in the project's board component. Windows support is experimental.
+Build the original `hello_world` on Apple Silicon macOS or x86_64 Linux. Windows support is experimental.
+
+```sh
+git clone --branch codex/sf32lb57 --single-branch https://github.com/0x1abin/esp-idf.git
+cd esp-idf
+./install.sh sf32lb57
+source ./export.sh
+cd examples/get-started/hello_world
+idf.py set-target sf32lb57
+idf.py build
+```
+
+The generic target starts with basic hardware only. The V1.1 examples select their own BSP. External Wi-Fi can encounter intermittent association failures and DHCP timeouts. See [known limitations](components/sifli/RELEASE.md#wi-fi).
 
 ## Upstream ESP-IDF
 

@@ -8,7 +8,19 @@
 
 [快速开始与兼容矩阵](components/sifli/README.md) · [发行与升级说明](components/sifli/RELEASE.md) · [V1.1 自检](examples/sifli/sf32lb57_epd) · [免凭据扫描](examples/sifli/sf32lb57_epd_scan) · [自研板模板](examples/sifli/sf32lb57_custom_board)
 
-在 macOS Apple Silicon 或 Linux x86_64 的 Git 检出目录运行 `./install.sh sf32lb57` 和 `source ./export.sh`。进入工程后执行 `idf.py set-target sf32lb57`，板型由工程组件决定。Windows 支持为实验性。
+在 macOS Apple Silicon 或 Linux x86_64 上构建原版 `hello_world`。Windows 支持为实验性。
+
+```sh
+git clone --branch codex/sf32lb57 --single-branch https://github.com/0x1abin/esp-idf.git
+cd esp-idf
+./install.sh sf32lb57
+source ./export.sh
+cd examples/get-started/hello_world
+idf.py set-target sf32lb57
+idf.py build
+```
+
+通用目标默认只启用基础硬件。V1.1 墨水屏板通过示例工程选择 BSP。外接 Wi-Fi 仍有偶发关联和 DHCP 超时，详见[测试记录](components/sifli/tests/release-report-20261216.md#单-ap-与多-ap-对照)。
 
 ## 上游 ESP-IDF
 
