@@ -4,6 +4,7 @@
 import errno
 import ipaddress
 import json
+import signal
 import socket
 import struct
 import tempfile
@@ -183,6 +184,12 @@ class Measurements(unittest.TestCase):
             self.assertIn('-i', popen.call_args.args[0])
             self.assertIn('-s', popen.call_args.args[0])
             popen.return_value.__enter__.return_value.terminate.assert_called_once()
+
+    def test_termination_unwinds_and_restores_handler(self):
+        previous = signal.getsignal(signal.SIGTERM)
+        with self.assertRaises(KeyboardInterrupt), lan_test.handle_termination():
+            signal.raise_signal(signal.SIGTERM)
+        self.assertEqual(signal.getsignal(signal.SIGTERM), previous)
 
     def test_no_tf_skip(self):
         result = {}

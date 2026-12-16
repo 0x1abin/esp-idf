@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -55,6 +56,19 @@ MARKERS = [
     'LAN errors PASS',
 ]
 EXIT = {'PASS': 0, 'FAIL': 1, 'SKIP': 3, 'UNAVAILABLE': 4}
+
+
+@contextmanager
+def handle_termination():
+    """Let a catchable termination unwind the UART monitor and its cleanup."""
+    def interrupt(signum, frame):
+        raise KeyboardInterrupt
+
+    previous = signal.signal(signal.SIGTERM, interrupt)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 @contextmanager
@@ -197,6 +211,7 @@ class Samples:
                 r'(?:LAN (?:scan|echo|DNS|WebSocket|errors|hostname|expired|HTTP \d+|clock|refusal) '
                 r'(?:PASS|rejected|delta -?\d+ ms)'
                 r'|LAN cleanup \d+ before \d+ tasks \d+ after \d+ tasks \d+ wait \d+'
+                r'|LAN GET \d+ [12] attempts \d+ result -?\d+'
                 r'|LAN refusal rc -?\d+ errno \d+ ms \d+|LAN DHCP \d+|LAN FAIL line \d+'
                 r'|(?:lan|main)\.c:\d+ [a-z_]+:|Resources [\d ]+min \d+ largest \d+ stacks [\d ]+sockets \d+/\d+'
                 r'|netdiag timeout fd=\d+ syn_sent=\d+ state=\d+ rtx=\d+ unacked=\d+ unsent=\d+ rto=\d+ active=\d+)',
@@ -321,7 +336,10 @@ def run(args, directory, result):
                 phase = 'monitor'
                 start = time.monotonic()
                 wall_start = time.time()
-                monitor('sf32lb57_network', args.port, cfg, result, capture.observe)
+                try:
+                    monitor('sf32lb57_network', args.port, cfg, result, capture.observe)
+                except KeyboardInterrupt:
+                    result.update(status='FAIL', reason='monitor interrupted')
                 result['duration_seconds'] = round(time.monotonic() - start, 1)
                 result['wall_seconds'] = round(time.time() - wall_start, 1)
                 rows = capture.assess(result, args.rounds)
@@ -423,7 +441,7 @@ def main():
     if any((args.report_dir / n).exists() for n in ('cycles.csv', 'results.jsonl', 'report.md')):
         parser.error('Use a new report directory')
     result = {'app': 'sf32lb57_network', 'rounds': args.rounds, 'status': 'FAIL', 'cleanup': 'SKIP'}
-    with tempfile.TemporaryDirectory(prefix='sf32-lan-') as tmp:
+    with handle_termination(), tempfile.TemporaryDirectory(prefix='sf32-lan-') as tmp:
         rows = run(args, Path(tmp), result)
     report(args.report_dir, result, rows)
     print(result['status'], result.get('reason', ''), flush=True)
