@@ -215,6 +215,7 @@ class Samples:
                 r'|STA (?:join failed round \d+ attempt \d+ state \d+|disconnected \(reason \d+\)'
                 r'|(?:repeated disconnect|IPv4 timeout), restarting radio)'
                 r'|LAN cleanup \d+ before \d+ tasks \d+ after \d+ tasks \d+ wait \d+'
+                r'|LAN connect /stress/\d+/[12] attempt \d+ cause -?\d+ code -?\d+ flags -?\d+ errno -?\d+'
                 r'|LAN GET \d+ [12] attempts \d+ result -?\d+'
                 r'|LAN refusal rc -?\d+ errno \d+ ms \d+|LAN DHCP \d+|LAN FAIL line \d+'
                 r'|(?:lan|main)\.c:\d+ [a-z_]+:|Resources [\d ]+min \d+ largest \d+ stacks [\d ]+sockets \d+/\d+'
@@ -269,6 +270,14 @@ class Samples:
             for sample in re.findall(r'STA join failed round (\d+) attempt (\d+) state (\d+)', log)
         ]
         result['disconnect_restarts'] = log.count('STA repeated disconnect, restarting radio')
+        result['connect_errors'] = [
+            list(map(int, item))
+            for item in re.findall(
+                r'LAN connect /stress/(\d+)/([12]) attempt (\d+) cause (-?\d+) '
+                r'code (-?\d+) flags (-?\d+) errno (-?\d+)',
+                log,
+            )
+        ]
         result['syn_timeouts'] = log.count('syn_sent=1')
         result['lan_missing'] = missing
         lines = re.findall(r'LAN FAIL line (\d+)|(?:lan|main)\.c:(\d+) [a-z_]+:', log)
@@ -405,7 +414,8 @@ def report(path, result, rows):
             ('requests', '双路 HTTPS 请求数'),
             ('first_success', '首次成功 GET 数'),
             ('first_success_pct', '首次成功率 (%)'),
-            ('tcp_retries', 'TCP 重试'),
+            ('tcp_retries', 'HTTPS 建连重试'),
+            ('connect_errors', '建连错误（轮号、任务、尝试、TLS 原因、错误码、证书标志、errno）'),
             ('failed_gets', '失败 GET 数'),
             ('sta_retries', '无线重试'),
             ('aic_join_status', 'AIC 接入错误码'),

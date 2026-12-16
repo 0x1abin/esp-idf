@@ -173,7 +173,7 @@ static bool matches(struct response *r, const char *expected)
     return r->used == strlen(expected) && !memcmp(r->data, expected, r->used);
 }
 
-static esp_err_t stress_get(const char *path, bool *retry)
+static esp_err_t stress_get(const char *path, unsigned attempt, bool *retry)
 {
     *retry = false;
     struct response r = {0};
@@ -188,8 +188,13 @@ static esp_err_t stress_get(const char *path, bool *retry)
     if (rc == ESP_ERR_HTTP_CONNECT) {
         int code = 0, flags = 0;
         esp_err_t cause = esp_http_client_get_and_clear_last_tls_error(c, &code, &flags);
-        *retry = !code && !flags && (cause == ESP_ERR_ESP_TLS_FAILED_CONNECT_TO_HOST ||
-                                       cause == ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT);
+        // The fixture hostname is fixed and resolved locally. Retry only
+        // pre-request transport failures, never certificate or HTTP errors.
+        *retry = !code && !flags && (cause == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME ||
+                                     cause == ESP_ERR_ESP_TLS_FAILED_CONNECT_TO_HOST ||
+                                     cause == ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT);
+        printf("LAN connect %s attempt %u cause %d code %d flags %d errno %d\n",
+               path, attempt, (int)cause, code, flags, esp_http_client_get_errno(c));
     }
     if (!rc && (esp_http_client_get_status_code(c) != 200 || !matches(&r, path)))
         rc = ESP_FAIL;
@@ -208,7 +213,7 @@ esp_err_t lan_worker(unsigned round, unsigned worker, unsigned *attempts)
         if (attempt)
             vTaskDelay(pdMS_TO_TICKS(500 * attempt));
         attempt++;
-        rc = stress_get(path, &retry);
+        rc = stress_get(path, attempt, &retry);
     } while (retry && attempt < 3);
     *attempts = attempt;
     return rc;

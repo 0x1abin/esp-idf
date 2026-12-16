@@ -122,6 +122,15 @@ class Measurements(unittest.TestCase):
         self.assertEqual(report['join_failures'], [[9, 2, 2]])
         self.assertEqual(report['disconnect_restarts'], 1)
 
+    def test_connect_attempt_diagnostics(self):
+        failed = 'LAN connect /stress/3/1 attempt 1 cause 32769 code 0 flags 0 errno -1\n'
+        result = self.evaluate(failed + self.log)
+        self.assertEqual(result['connect_errors'], [[3, 1, 1, 32769, 0, 0, -1]])
+        self.assertEqual(result['status'], 'PASS')
+        final = self.evaluate(failed + self.log.replace('3 1 attempts 3 result 0', '3 1 attempts 3 result 28674'))
+        self.assertEqual(final['status'], 'FAIL')
+        self.assertEqual(final['failed_gets'], 1)
+
     def test_missing_worker_is_not_a_success(self):
         result = self.evaluate(self.log.replace('LAN GET 2 2', 'interrupted UART'))
         self.assertEqual(result['status'], 'FAIL')
