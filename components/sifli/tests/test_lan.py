@@ -108,6 +108,20 @@ class Measurements(unittest.TestCase):
         self.assertTrue(all(len(row) == len(lan_test.FIELDS) for row in rows))
         return result
 
+    def test_join_diagnostics_are_numeric_only(self):
+        sample = lan_test.Samples()
+        report = {}
+        with redirect_stdout(StringIO()) as console:
+            sample.observe('private-network AIC STA join sta')
+            sample.observe('tus -7\nSTA join failed round 9 attempt 2 state 2\n')
+            sample.observe('STA repeated disconnect, restarting radio\n')
+        sample.assess(report, 9)
+        self.assertNotIn('private-network', console.getvalue())
+        self.assertIn('AIC STA join status -7', console.getvalue())
+        self.assertEqual(report['aic_join_status'], [-7])
+        self.assertEqual(report['join_failures'], [[9, 2, 2]])
+        self.assertEqual(report['disconnect_restarts'], 1)
+
     def test_missing_worker_is_not_a_success(self):
         result = self.evaluate(self.log.replace('LAN GET 2 2', 'interrupted UART'))
         self.assertEqual(result['status'], 'FAIL')

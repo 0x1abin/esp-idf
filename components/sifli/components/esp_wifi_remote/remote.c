@@ -296,8 +296,10 @@ static void work(void *arg)
             result = ESP_FAIL;
         __atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
         rt_exit_critical();
+        // The AIC synchronous join code also covers timeouts and mode errors.
+        // An authentication failure cannot be inferred from it.
         if (result)
-            lost(found ? WIFI_REASON_AUTH_FAIL : WIFI_REASON_NO_AP_FOUND);
+            lost(found ? WIFI_REASON_CONNECTION_FAIL : WIFI_REASON_NO_AP_FOUND);
     } else {
         result = scan(NULL);
         wifi_event_sta_scan_done_t done = {.number = count, .status = result != ESP_OK};

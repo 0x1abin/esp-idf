@@ -61,6 +61,7 @@ EXIT = {'PASS': 0, 'FAIL': 1, 'SKIP': 3, 'UNAVAILABLE': 4}
 @contextmanager
 def handle_termination():
     """Let a catchable termination unwind the UART monitor and its cleanup."""
+
     def interrupt(signum, frame):
         raise KeyboardInterrupt
 
@@ -210,6 +211,9 @@ class Samples:
             msg = re.search(
                 r'(?:LAN (?:scan|echo|DNS|WebSocket|errors|hostname|expired|HTTP \d+|clock|refusal) '
                 r'(?:PASS|rejected|delta -?\d+ ms)'
+                r'|AIC STA join status -?\d+'
+                r'|STA (?:join failed round \d+ attempt \d+ state \d+|disconnected \(reason \d+\)'
+                r'|(?:repeated disconnect|IPv4 timeout), restarting radio)'
                 r'|LAN cleanup \d+ before \d+ tasks \d+ after \d+ tasks \d+ wait \d+'
                 r'|LAN GET \d+ [12] attempts \d+ result -?\d+'
                 r'|LAN refusal rc -?\d+ errno \d+ ms \d+|LAN DHCP \d+|LAN FAIL line \d+'
@@ -259,6 +263,12 @@ class Samples:
         if jobs:
             result['first_success_pct'] = round(100 * result['first_success'] / len(jobs), 2)
         result['tcp_retries'] = sum(n - 1 for n, rc in jobs.values())
+        result['aic_join_status'] = list(map(int, re.findall(r'AIC STA join status (-?\d+)', log)))
+        result['join_failures'] = [
+            list(map(int, sample))
+            for sample in re.findall(r'STA join failed round (\d+) attempt (\d+) state (\d+)', log)
+        ]
+        result['disconnect_restarts'] = log.count('STA repeated disconnect, restarting radio')
         result['syn_timeouts'] = log.count('syn_sent=1')
         result['lan_missing'] = missing
         lines = re.findall(r'LAN FAIL line (\d+)|(?:lan|main)\.c:(\d+) [a-z_]+:', log)
@@ -398,6 +408,10 @@ def report(path, result, rows):
             ('tcp_retries', 'TCP 重试'),
             ('failed_gets', '失败 GET 数'),
             ('sta_retries', '无线重试'),
+            ('aic_join_status', 'AIC 接入错误码'),
+            ('join_failures', '接入失败（轮号、尝试、事件位）'),
+            ('disconnect_restarts', '连续断线后重启无线'),
+            ('ipv4_restarts', 'IPv4 超时后重启无线'),
             ('cleanup_samples', '延后回收采样（轮号、前后 SRAM 和任务数、等待毫秒）'),
             ('minimum_sram', '最低 SRAM 字节'),
             ('minimum_largest_block', '回收后最大连续块的最小值 (B)'),

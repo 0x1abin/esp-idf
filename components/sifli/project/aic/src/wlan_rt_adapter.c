@@ -415,7 +415,10 @@ static rt_err_t adapter_join(struct rt_wlan_device *wlan, struct rt_sta_info *st
     /* stop_sta clears this callback; install it for every association. */
     aic_wifi_sta_status_cb_set(adapter_sta_status);
     aci_wifi_set_sta_connect_bssid(station->bssid);
-    result = driver_result(aic_wifi_start_sta((uint8_t *)ssid, (uint8_t *)key, timeout));
+    int join_status = aic_wifi_start_sta((uint8_t *)ssid, (uint8_t *)key, timeout);
+    result = driver_result(join_status);
+    if (result != RT_EOK)
+        rt_kprintf("AIC STA join status %d\n", join_status);
     aci_wifi_set_sta_connect_bssid(no_bssid);
     memset(key, 0, sizeof(key));
     if (result == RT_EOK && aic_wifi_get_sta_status() != WIFI_STA_STATUS_CONNECTED)
