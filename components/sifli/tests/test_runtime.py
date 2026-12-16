@@ -59,6 +59,33 @@ class RuntimeTests(unittest.TestCase):
     def test_bsp_wiring(self):
         self.compile_and_run(9)
 
+    def test_sta_retry_selection(self):
+        with TemporaryDirectory() as temp:
+            work = Path(temp)
+            (work / 'sdkconfig.h').touch()
+            exe = work / 'sta_select'
+            subprocess.run(
+                [
+                    os.getenv('HOST_CC', 'cc'),
+                    '-std=c11',
+                    '-Wall',
+                    '-Werror',
+                    '-I',
+                    work,
+                    '-I',
+                    COMPONENTS / 'esp_wifi_remote',
+                    '-I',
+                    HERE.parents[1] / 'esp_wifi/include',
+                    '-I',
+                    HERE.parents[1] / 'esp_event/include',
+                    HERE / 'host/sta_select.c',
+                    '-o',
+                    exe,
+                ],
+                check=True,
+            )
+            subprocess.run([exe], check=True, timeout=5)
+
 
 if __name__ == '__main__':
     unittest.main()

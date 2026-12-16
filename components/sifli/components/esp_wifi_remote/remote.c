@@ -8,10 +8,13 @@ ESP_EVENT_DEFINE_BASE(WIFI_EVENT);
 #include <rtthread.h>
 #include <wlan_mgnt.h>
 #include "wlan_control.h"
+#include "sta_select.h"
 extern struct netif *sf_sta_netif(void);
 extern void sf_netif_update(struct netif *, bool);
 static rt_device_t radio;
 static wifi_config_t config;
+static struct sta_retry retry;
+static rt_tick_t failed_at;
 static wifi_mode_t mode;
 static bool active, claimed, linked, joining;
 static unsigned busy;
@@ -121,6 +124,7 @@ esp_err_t esp_wifi_remote_deinit(void)
         rt_wlan_unregister_event_handler(events[i]);
     esp_wifi_remote_clear_ap_list();
     memset(&config, 0, sizeof config);
+    retry = (struct sta_retry){0};
     radio = NULL;
     return ESP_OK;
 }
@@ -167,6 +171,7 @@ esp_err_t esp_wifi_remote_set_config(wifi_interface_t i, wifi_config_t *cfg)
     if (cfg->sta.channel > 196)
         return ESP_ERR_INVALID_ARG;
     config = *cfg;
+    retry = (struct sta_retry){0};
     return ESP_OK;
 }
 esp_err_t esp_wifi_remote_get_config(wifi_interface_t i, wifi_config_t *cfg)
@@ -261,30 +266,29 @@ static void work(void *arg)
     bool join = arg != NULL;
     esp_err_t result = ESP_FAIL;
     if (join) {
-        struct rt_wlan_scan_result *r = rt_wlan_scan_sync();
-        struct rt_wlan_info selected;
-        bool found = false;
+        // Ask for this SSID from the first join. The adapter can reuse
+        // the existing STA interface for a directed scan after a failure.
+        if (retry.count && (rt_tick_t)(rt_tick_get() - failed_at) >= 60 * RT_TICK_PER_SECOND)
+            retry = (struct sta_retry){0};
+        struct rt_wlan_info filter = {0};
+        filter.ssid.len = strnlen((char *)config.sta.ssid, sizeof(config.sta.ssid));
+        memcpy(filter.ssid.val, config.sta.ssid, filter.ssid.len);
+        struct rt_wlan_scan_result *r = rt_wlan_scan_with_info(&filter);
+        struct rt_wlan_info selected = {0};
+        int best = -1;
         if (r)
             for (int i = 0; i < r->num; i++) {
                 struct rt_wlan_info *ap = &r->info[i];
-                if (ap->ssid.len != strnlen((char *)config.sta.ssid, 32) ||
-                    memcmp(ap->ssid.val, config.sta.ssid, ap->ssid.len))
+                if (ap->ssid.len != filter.ssid.len || memcmp(ap->ssid.val, filter.ssid.val, ap->ssid.len))
                     continue;
-                if ((config.sta.channel && config.sta.channel != ap->channel) ||
-                    (config.sta.threshold.rssi && ap->rssi < config.sta.threshold.rssi))
-                    continue;
-                if (config.sta.bssid_set && memcmp(config.sta.bssid, ap->bssid, 6))
-                    continue;
-                wifi_auth_mode_t a = auth(ap->security);
-                if (a == WIFI_AUTH_UNKNOWN || a < config.sta.threshold.authmode ||
-                    (config.sta.password[0] && a < WIFI_AUTH_WPA_PSK))
-                    continue;
-                if (!found || ap->rssi > selected.rssi) {
-                    found = true;
+                int rank = sta_preference(&config.sta, &retry, ap->bssid, ap->channel, ap->rssi, auth(ap->security));
+                if (rank >= 0 && (rank > best || (rank == best && ap->rssi > selected.rssi))) {
+                    best = rank;
                     selected = *ap;
                 }
             }
         rt_wlan_scan_result_clean();
+        bool found = best >= 0;
         char pass[65] = {0};
         memcpy(pass, config.sta.password, 64);
         joining = true;
@@ -294,6 +298,12 @@ static void work(void *arg)
         joining = false;
         if (!linked)
             result = ESP_FAIL;
+        if (result == ESP_OK)
+            retry = (struct sta_retry){0};
+        else if (found) {
+            sta_failed(&retry, selected.bssid, auth(selected.security));
+            failed_at = rt_tick_get();
+        }
         __atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
         rt_exit_critical();
         // The AIC synchronous join code also covers timeouts and mode errors.
