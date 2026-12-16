@@ -130,7 +130,6 @@ struct esp_http_client {
     int                         buffer_size_rx;
     int                         buffer_size_tx;
     bool                        disable_auto_redirect;
-    bool                        is_custom_transport;
     esp_http_client_event_t     event;
     int                         data_written_index;
     int                         data_write_left;
@@ -159,11 +158,7 @@ static esp_err_t _clear_connection_info(esp_http_client_handle_t client);
 #define ASYNC_TRANS_CONNECTING 0
 #define ASYNC_TRANS_CONNECT_PASS 1
 
-#ifdef CONFIG_IDF_TARGET_SF32LB57
-static const char *DEFAULT_HTTP_USER_AGENT = "ESP-IDF/" CONFIG_IDF_TARGET;
-#else
 static const char *DEFAULT_HTTP_USER_AGENT = "ESP32 HTTP Client/1.0";
-#endif
 static const char *DEFAULT_HTTP_PROTOCOL = "HTTP/1.1";
 static const char *DEFAULT_HTTP_PATH = "/";
 static const int DEFAULT_MAX_REDIRECT = 10;
@@ -1013,7 +1008,6 @@ esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *co
 #if CONFIG_ESP_HTTP_CLIENT_ENABLE_CUSTOM_TRANSPORT
     if (config->transport) {
         client->transport = config->transport;
-        client->is_custom_transport = true;
     }
 #endif
 
@@ -1325,10 +1319,14 @@ esp_err_t esp_http_client_set_url(esp_http_client_handle_t client, const char *u
     }
 
     bool scheme_changed = false;
+    esp_transport_handle_t old_transport = NULL;
     if (purl.field_data[UF_SCHEMA].len) {
         const char *scheme = client->connection_info.scheme;
         scheme_changed = scheme && (strlen(scheme) != purl.field_data[UF_SCHEMA].len ||
                                     strncasecmp(scheme, url + purl.field_data[UF_SCHEMA].off, purl.field_data[UF_SCHEMA].len) != 0);
+        if (scheme_changed && client->transport) {
+            old_transport = esp_transport_list_get_transport(client->transport_list, scheme);
+        }
         HTTP_GOTO_ON_FALSE_DBG(http_utils_assign_string(&client->connection_info.scheme, url + purl.field_data[UF_SCHEMA].off, purl.field_data[UF_SCHEMA].len), ESP_ERR_NO_MEM, error, TAG, "failed to assign string");
 
         if (strcasecmp(client->connection_info.scheme, "http") == 0) {
@@ -1346,6 +1344,10 @@ esp_err_t esp_http_client_set_url(esp_http_client_handle_t client, const char *u
         /* Free cached data if any, as we are closing this connection */
         esp_http_client_cached_buf_cleanup(client->response->buffer);
         esp_http_client_close(client);
+        /* Re-select the built-in transport on the next connect, preserving caller-supplied handles. */
+        if (old_transport && client->transport == old_transport) {
+            client->transport = NULL;
+        }
     }
 
     if (purl.field_data[UF_USERINFO].len) {
@@ -1752,9 +1754,8 @@ static esp_err_t esp_http_client_connect(esp_http_client_handle_t client)
         return err;
     }
     if (client->state < HTTP_STATE_CONNECTED) {
-        /* A redirect or set_url() can change the scheme between connections.
-         * Keep the transport for an async retry or an explicit caller override. */
-        if (!client->is_custom_transport && client->state != HTTP_STATE_CONNECTING) {
+        /* Select transport only if not already set (e.g., async retry or custom transport) */
+        if (!client->transport) {
             ESP_LOGD(TAG, "Begin connect to: %s://%s:%d", client->connection_info.scheme, client->connection_info.host, client->connection_info.port);
             client->transport = esp_transport_list_get_transport(client->transport_list, client->connection_info.scheme);
         }
