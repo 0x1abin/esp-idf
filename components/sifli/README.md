@@ -156,6 +156,12 @@ ESP 专属寄存器、汇编、预编译库、双核调度和硬件加密需单�
 
 ## 回归
 
+网络功能以[局域网与 TF 卡综合测试](../../examples/sifli/sf32lb57_network/README.md)为验收依据。
+Mac 临时提供 DNS、SNTP、HTTP(S)、WebSocket、TCP 和 UDP 服务。Mac 与开发板需同一子网且能直接互通。
+原版网络协议示例保持免改编译，公网访问只用于手工诊断，公网超时或第三方服务 403 不影响局域网判定。
+
+[2026-12-16 局域网实测记录](tests/board-report-20261216.md)列出协议、资源及构建结果。百轮测试缺少两条板端任务记录，修复后仍需完整复测。
+
 [2026-12-15 V1.1 真机报告](tests/board-report-20261215.md)记录了双路 HTTPS 和 TF 百轮测试、HTTP 握手超时诊断、构建矩阵及待验证项。
 
 在导出 IDF 环境后从仓库根目录执行。主机测试需要 C 编译器，构建脚本使用临时副本，保留 Component Manager，
@@ -166,11 +172,12 @@ python -m unittest discover -s components/sifli/tests -p 'test_*.py'
 python components/sifli/tests/build.py --extended
 python components/sifli/tests/build.py --v2 --extended --esp32s3
 python components/sifli/tests/build.py --stress --esp32s3 --only sf32lb57_compat sf32lb57_network
+python components/sifli/tests/build.py --sta-only --only sf32lb57_network
 ```
 
 可用 `--only scan station https_request` 缩小范围。构建矩阵检查架构、入口、镜像大小、BSP 选择、
 无线符号与基础工程裁剪，并在综合工程检查增量构建和可选的 ESP32-S3 切换。
-`--stress` 会在综合工程启用无人值守的运行时压测，在网络工程启用十轮并发测试和 HTTP 探测。
+`--stress` 会在综合工程启用无人值守的运行时压测，在网络工程仅编译手工公网探测配置。默认网络构建会确认局域网证书和测试代码已链接，检查镜像不含原有的公网校时和 HTTPS 测试域名。
 构建脚本使用占位 SSID。真机测试需按示例说明单独配置测试网络和专用卡。
 主机 C 测试只覆盖非阻塞路径和引脚保护。它们无法验证真实中断、时钟、电源时序或射频。
 
@@ -180,9 +187,21 @@ python components/sifli/tests/build.py --stress --esp32s3 --only sf32lb57_compat
 | real_time_stats、sf32lb57_compat | 线程运行时间随负载变化，C++、堆、IPC、总线、中断分项通过 |
 | generic_gpio、uart_echo、gptimer、oneshot_read、ledc_basic | 核对测试引脚后验证回环、中断、回显、动态报警、采样和波形。原版 LEDC 在 V1.1 上仅构建 |
 | sdmmc、scan、station | 专用卡挂载和写读、真实 AP 列表、STA 取得 IPv4 及断线恢复 |
-| http_request、https_request、esp_http_client | DNS、Socket、校时和证书检查、响应状态与事件 |
+| http_request、https_request、esp_http_client | 原版编译回归。板上使用局域网综合工程验证 DNS、Socket、校时、证书以及完整 HTTP 请求序列 |
 | [sf32lb57_http](../../tools/test_apps/system/sf32lb57_http) | 板内 HTTP 重定向、WebSocket 握手和回显、服务器停止，全程无需 AP |
 | [sf32lb57_epd](../../examples/sifli/sf32lb57_epd)、[sf32lb57_network](../../examples/sifli/sf32lb57_network) | 参考板接线检查、错误证书、并发 HTTPS 与文件读写、断电重连和堆变化 |
+
+### V1.1 局域网验收
+
+使用已导出的 IDF 环境。脚本从终端读取测试 SSID 和口令，核对 CH343 序列号，在临时目录构建两个工程。
+默认执行百轮双路 HTTPS 和 TF 并发测试，完成后自动恢复无凭据的 BSP 自检镜像。测试需要专用 FAT32 卡。
+
+```bash
+python components/sifli/tests/lan_test.py --port "$ESPPORT" --serial-number "$SERIAL" \
+    --dedicated-tf --rounds 100 --report-dir "$REPORT_DIR"
+```
+
+以 `lan_test.py` 的板端和服务端联合结果为准。仅串口记录不足以验证请求次数、长连接复用和上传内容。
 
 ### V1.1 串口自动回归
 
@@ -193,8 +212,7 @@ hello.txt、foo.txt 和 nihao.txt。测试期间不要连接 SPI 回环治具。
 
 ```bash
 python components/sifli/tests/hardware.py --port "$PORT" --serial-number "$SERIAL" \
-    --report results.jsonl --dedicated-tf "$HELLO_BUILD" "$GPTIMER_BUILD" "$SD_BUILD" "$STATION_BUILD" \
-    "$NETWORK_BUILD" "$EPD_BUILD"
+    --report results.jsonl --dedicated-tf "$HELLO_BUILD" "$GPTIMER_BUILD" "$SD_BUILD" "$EPD_BUILD"
 ```
 
 每次写入前核对端口、VID、PID 和序列号。串口数据仅在内存解析，station 在首次取得 IPv4 后通过板端命令
@@ -202,13 +220,15 @@ python components/sifli/tests/hardware.py --port "$PORT" --serial-number "$SERIA
 只测运行时可在综合工程开启 `CONFIG_TEST_RUNTIME_STRESS`。程序在 100 轮中校验 25,600 条队列消息、
 事件组同步、任务通知、定时器和回收后的堆用量。该模式在 NVS、I²C、SPI 和按键测试之前返回。
 网络工程的 `CONFIG_TEST_NETWORK_LOCAL_ONLY` 用于反复验证 STA、DHCP、TF 读写与资源回收。
-串口脚本按固件中的模式和轮数验收，局域网长测不会报告 TLS 通过。
+串口脚本按固件中的模式和轮数验收。仅 STA 与 TF 模式不验证 TLS。LAN 完整模式请使用 `lan_test.py`，同时核对 Mac 服务记录。
+
+### 可选公网诊断
 
 SF32LB57 使用 `ESP-IDF/sf32lb57` 作为 HTTP 客户端的默认 User-Agent，可通过应用的 `user_agent` 覆盖。
 原版客户端按两轮 REST、编码查询、原生请求、HTTPS、重定向、流读取、分块收发及错误 URL 拒绝逐项计数。
 遇到 TCP 超时，可启用 `CONFIG_SIFLI_LWIP_CONNECT_TRACE` 后重新编译。诊断只在可写等待超时时采样最大被监听描述符，
 不会延长应用设置的等待时间。检查 `syn_sent`、重传次数 `rtx`、待确认和未发送队列、重传计时器刻度及 Socket 占用量。
-如唯一异常是 httpbin 的 `/redirect-to` 返回 403，会归入外部服务限制。可在网络工程启用
+如唯一异常是 httpbin 的 `/redirect-to` 返回 403，会归入外部服务限制。可在网络工程手工选择 `CONFIG_TEST_NETWORK_PUBLIC` 后启用
 `CONFIG_TEST_NETWORK_HTTP_PROBE`，用目标站点自身的 HTTP 301 验证跨协议跳转与 TLS 证书校验。
 
 `--report` 新建 JSON Lines 文件，只写状态、失败项目和数值指标。退出码为 PASS 0、FAIL 1、SKIP 3、EXTERNAL 4。
