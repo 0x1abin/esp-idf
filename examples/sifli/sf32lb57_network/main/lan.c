@@ -6,8 +6,10 @@
 #include "esp_timer.h"
 #include "esp_tls_errors.h"
 #include "freertos/task.h"
+#include "lwip/dhcp.h"
 #include "lwip/netdb.h"
 #include "lwip/sockets.h"
+#include "lwip/tcpip.h"
 #include "lwip/udp.h"
 #include "mbedtls/x509.h"
 #include <errno.h>
@@ -22,6 +24,28 @@
 // Diagnostic hook from the pinned AIC wifi_api.h. The standalone fixture
 // owns this callback only while a join is pending. No AP data is captured.
 extern void aic_wifi_wpa_state_notify_cb_set(void (*notify)(int, int, int));
+extern struct netif *sf_sta_netif(void);
+
+// Sample the SDK's existing DHCP client before the radio is stopped. Log
+// only flags and counters, never the address or the server identifier.
+static void sample_ipv4(unsigned round, unsigned attempt, bool associated)
+{
+    int link = -1, address = -1, state = -1, tries = -1;
+    LOCK_TCPIP_CORE();
+    struct netif *iface = sf_sta_netif();
+    if (iface) {
+        link = netif_is_link_up(iface);
+        address = !ip4_addr_isany_val(*netif_ip4_addr(iface));
+        const struct dhcp *client = netif_dhcp_data(iface);
+        if (client) {
+            state = client->state;
+            tries = client->tries;
+        }
+    }
+    UNLOCK_TCPIP_CORE();
+    printf("LAN IPv4 sample %u %u %d %d %d %d %d\n", round, attempt, associated, link, address, state, tries);
+}
+
 // Never print from the WPA task. Keep the tail of a failed attempt even
 // if the supplicant scans or tries more than one BSS internally.
 enum { WPA_HISTORY = 16 };
@@ -58,13 +82,14 @@ void lan_watch_join(void)
 #endif
 }
 
-void lan_finish_join(bool connected, unsigned round, unsigned attempt)
+void lan_finish_join(bool connected, unsigned round, unsigned attempt, bool associated)
 {
 #if CONFIG_SIFLI_WIFI_MODULE_AIC8800D40N
     portENTER_CRITICAL(&history_lock);
     watching = false;
     portEXIT_CRITICAL(&history_lock);
     aic_wifi_wpa_state_notify_cb_set(NULL);
+    sample_ipv4(round, attempt, associated);
     if (!connected) {
         int phase = -1, reason = -1;
         unsigned first = transitions > WPA_HISTORY ? transitions - WPA_HISTORY : 0;

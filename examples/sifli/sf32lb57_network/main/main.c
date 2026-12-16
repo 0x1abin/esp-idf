@@ -274,7 +274,7 @@ static bool cycle(unsigned round, bool https)
         ESP_ERROR_CHECK(esp_wifi_connect());
         EventBits_t state = xEventGroupWaitBits(events, UP | DOWN, pdFALSE, pdFALSE, pdMS_TO_TICKS(60000));
 #ifdef CONFIG_TEST_NETWORK_LAN
-        lan_finish_join(state == UP, round, attempt);
+        lan_finish_join(state == UP, round, attempt, association.ssid_len != 0);
 #endif
         if (state == UP)
             break;

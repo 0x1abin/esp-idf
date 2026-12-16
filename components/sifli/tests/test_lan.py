@@ -146,6 +146,19 @@ class Measurements(unittest.TestCase):
         self.assertEqual(report['wpa_steps'], [[12, 1, 4, 520, 5, 7, -1], [12, 1, 5, 7041, 7, 0, -3]])
         self.assertNotIn('private-network', json.dumps(report) + console.getvalue())
 
+    def test_ipv4_samples_distinguish_dhcp_from_event_timeout(self):
+        log = (
+            'LAN IPv4 sample 11 1 1 1 0 6 4\r\n'
+            'LAN IPv4 sample 11 2 1 1 1 10 0\n'
+            'LAN IPv4 sample 12 1 0 -1 -1 -1 -1\n'
+            'LAN IPv4 sample 12 2 0 0 0 private-network\n'
+        )
+        report = self.evaluate(self.log + log)
+        self.assertEqual(
+            report['ipv4_samples'], [[11, 1, 1, 1, 0, 6, 4], [11, 2, 1, 1, 1, 10, 0], [12, 1, 0, -1, -1, -1, -1]]
+        )
+        self.assertNotIn('private-network', json.dumps(report))
+
     def test_connect_attempt_diagnostics(self):
         failed = 'LAN connect /stress/3/1 attempt 1 cause 32769 code 0 flags 0 errno -1\n'
         result = self.evaluate(failed + self.log)

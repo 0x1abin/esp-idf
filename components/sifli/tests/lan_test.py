@@ -280,6 +280,10 @@ class Samples:
             list(map(int, step))
             for step in re.findall(r'LAN WPA step (\d+) (\d+) (\d+) (\d+) (-?\d+) (-?\d+) (-?\d+)\r?\n', log)
         ]
+        result['ipv4_samples'] = [
+            list(map(int, sample))
+            for sample in re.findall(r'LAN IPv4 sample (\d+) (\d+) ([01]) (-?[01]) (-?[01]) (-?\d+) (-?\d+)\r?\n', log)
+        ]
         result['aic_join_status'] = list(map(int, re.findall(r'AIC STA join status (-?\d+)', log)))
         result['join_failures'] = [
             list(map(int, sample))
